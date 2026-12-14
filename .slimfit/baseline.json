@@ -29,6 +29,15 @@
       "test": "testopt::bin/testopt::jobs::tests::a_job_runs_without_tmux_or_the_workspace",
       "hash": "426e3664383eb741",
       "reason": "asserts job_args strips every spelling of the workspace and tmux flags (-Cw, --workspace=w, --workspace w) to the exact command left; the tmux CLI test uses only -C <ws> and sees the result indirectly"
+    },
+    {
+      "suite": "rust",
+      "test": "testopt::cli::check_picks_its_scope_from_the_diff_and_names_what_it_cannot_see",
+      "kind": "slow-test",
+      "hash": "486a3b993ac24a67",
+      "seconds": 7.0489999999999995,
+      "suite_seconds": 45.842,
+      "reason": "its time is three real testopt check runs on the fixture: each builds the base tree (git archive) and the working tree under coverage and runs their tests; picking scope from a real diff with and without a cached base is what it checks"
     }
   ],
   "kept_spans": [
