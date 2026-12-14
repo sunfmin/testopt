@@ -30,11 +30,53 @@ use record::Selection;
 use store::Store;
 use workspace::Workspace;
 
+/// The manual's part no one command holds: the loop, the store, tmux.
+const MANUAL: &str = "\
+Every command prints one JSON object on stdout, and progress on stderr. An
+answer starts with `summary`, one line, and `next`, the commands that follow
+from it, ready to run. An error is {\"error\": ...}, exit 2. testopt never
+writes to the target workspace (-C): its state is in the store.
+
+A test is named `<binary-id> <name>` as nextest lists it, or by its name alone
+or the end of its name when that names exactly one test.
+
+The one-session loop:
+  0. Once per target, its gate's environment: testopt env set NAME=value...
+  1. testopt --tmux record [--filter-file F | -E EXPR] [--profile P]
+  2. testopt rank --top 30: sort by replayed_wall_saving_s; look at the middle
+     bands too, not only the top.
+  3. testopt status, then testopt ledger: what was tried, and the next
+     candidates with their next step.
+  4. testopt --tmux survey --top 20, or testopt why <test>: each test's kind,
+     seconds, cited lines and process range.
+  5. Change the test: wait on the condition instead of a fixed sleep, fewer
+     poll rounds, fewer processes, or delete one of two tests that cover the
+     same lines and arms (testopt --tmux covers <test> --peers file).
+  6. testopt time <test> -n 5, before and after (compare CPU seconds when the
+     host is loaded), and testopt check <base>, which must pass.
+  7. testopt ledger add --from-check latest --status kept|rejected; then 3.
+
+The store: $TESTOPT_HOME (default ~/.local/share/testopt), one directory per
+repository (<repo>-<root commit>), shared by its worktrees and copies:
+env.json (testopt env), runs.jsonl (one line per record), times.jsonl (one
+per time), ledger.jsonl (the only home of optimization state),
+coverage/<tree>/ (each test's lines and arms), jobs/<id>/ (log,
+progress.json, result.json, the job's own testopt), src/<commit>/ (base
+copies for check).
+
+tmux: --tmux runs a command that runs tests (record, check, survey, covers,
+time, why) as a job in the job session (--tmux-session): window dash shows
+testopt dash; window run-<job id> runs the job and shows its exit code. Watch
+with tmux attach -t testopt; clear it with testopt tmux-kill, never a raw
+tmux kill-session. Install testopt with brew or cargo install, never cp over
+the installed binary: macOS kills a binary overwritten in place.";
+
 #[derive(Parser)]
 #[command(
     name = "testopt",
     version,
-    about = "Find where a cargo-nextest suite's time goes"
+    about = "Find where a cargo-nextest suite's time goes",
+    after_long_help = MANUAL
 )]
 struct Cli {
     /// The target workspace (any directory in it).
@@ -80,6 +122,12 @@ enum Cmd {
         extra: Vec<String>,
     },
     /// Rank the latest run's tests by time, share and estimated wall saving.
+    ///
+    /// Also time bands, per-file totals, each test's previous time and the
+    /// trend across runs. Each test gets two wall savings: est_wall_saving_s
+    /// (seconds / threads) and replayed_wall_saving_s, the run's own schedule
+    /// replayed from its JUnit start order with and without the test;
+    /// replayed_wall_s checks the replay against the measured run.
     Rank {
         #[arg(long, default_value_t = 20)]
         top: usize,
@@ -130,6 +178,15 @@ enum Cmd {
     },
     /// Compare the working tree with a base: touched tests' times, and
     /// whether any line covered at base is covered no more.
+    ///
+    /// Exits 1 when a line or branch arm still in the code, covered by some
+    /// test at base, is covered by none now. With -E or --filter-file it
+    /// measures those tests; without, its scope comes from the diff: every
+    /// test in a changed file, and every test that covered a changed file
+    /// of code under test in coverage already cached for the base. A changed
+    /// file no cached coverage reaches is listed in scope_unknown_for: give
+    /// -E, or run covers first, to widen the scope. Deleted, added and
+    /// changed tests are timed on base and working tree interleaved.
     Check {
         base: String,
         #[arg(long)]

@@ -6,6 +6,12 @@ that runner, and gives each test its own `LLVM_PROFILE_FILE` directory,
 which the processes it spawns inherit. So one nextest run measures many
 tests at once.
 
+Coverage is counted in lines and in branch arms taken (lcov's BRDA), so
+two tests down different arms of one line do not overlap there. Only code
+under test counts: files under `tests/`, `#[cfg(test)]` modules and
+`#[test]` functions are left out. Results are cached per tree, keyed by a
+hash of its sources and the cache format.
+
 ## Rules each learned from a failure
 
 - **Instrumented builds go to a directory named for a hash of their
