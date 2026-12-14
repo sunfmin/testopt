@@ -3,6 +3,10 @@
 # No `slow`: the release build is the release workflow's, on the tag.
 [gate]
 fast = "./gate.sh"
+# Measured 2026-12-14 under `factorium worker exclusive`: 25s with target/
+# warm, at a load of 90% to 99% of the 18 cores (factorium's `load`); the
+# tests are 27 (41 test-seconds). Cold was not timed. 900 leaves room for a
+# cold build of clippy and the instrumented tests on a busy host.
 fast_limit = 900
 # Records only their own tools write (`docfit ratchet`, `slimfit ratchet`).
 regenerated = [".docfit/baseline.json", ".slimfit/baseline.json"]
