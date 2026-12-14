@@ -948,6 +948,23 @@ mod tests {
     }
 
     #[test]
+    fn a_bare_name_resolves_in_an_enclosing_module_then_only_if_unique() {
+        let (_d, idx) = index(&[
+            ("main.rs", "mod a;\nmod c;\nmod d;\n"),
+            (
+                "a.rs",
+                "use crate::c::{dup as _, lone};\nuse crate::d::dup;\npub fn helper() {}\nmod b {\n    #[test]\n    fn t() {\n        helper();\n        lone();\n        dup();\n    }\n}\n",
+            ),
+            ("c.rs", "pub fn lone() {}\npub fn dup() {}\n"),
+            ("d.rs", "pub fn dup() {}\n"),
+        ]);
+        // `helper` is the enclosing module's; `lone` the one visible of its
+        // name; `dup`, visible in two modules, is none of them.
+        let (_, calls) = scan_of(&idx, "a::b::t");
+        assert_eq!(calls, vec!["a::helper", "c::lone"]);
+    }
+
+    #[test]
     fn a_call_into_another_workspace_crate_is_followed() {
         let (dir, mut idx) = index(&[
             ("t.rs", "#[test]\nfn t() {\n    dep::wait();\n}\n"),
