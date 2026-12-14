@@ -496,9 +496,17 @@ fn refuses_to_use_or_kill_the_tmux_session_it_runs_inside() {
         return;
     }
     let fx = Fixture::new();
+    // The socket's path must fit a sun_path (104 bytes on macOS): under the
+    // TMPDIR when it does, else /tmp; removed as the test ends either way.
+    let tmp = std::env::temp_dir();
+    let base = if tmp.as_os_str().len() <= 80 {
+        tmp
+    } else {
+        "/tmp".into()
+    };
     let dir = tempfile::Builder::new()
         .prefix("tx")
-        .tempdir_in("/tmp")
+        .tempdir_in(base)
         .unwrap();
     let sock = dir.path().join("s");
     let tmux = |args: &[&str]| {

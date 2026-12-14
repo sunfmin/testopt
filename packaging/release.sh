@@ -321,7 +321,9 @@ cut)
     # Room for a release run (about 70s on 2026-11-16) and a queue for a runner.
     limit=${RELEASE_WAIT_LIMIT:-1500}
     # What the release workflow would refuse, refused before anything is pushed.
-    DIST=$(mktemp -d) "$0" dry >/dev/null
+    dist=$(mktemp -d)
+    trap 'rm -rf "$dist"' EXIT
+    DIST=$dist "$0" dry >/dev/null
     # The version is committed, so the tag's commit builds at it.
     want=${tag#v}
     sed -i.bak "1,/^version = /s/^version = .*/version = \"$want\"/" Cargo.toml && rm Cargo.toml.bak
