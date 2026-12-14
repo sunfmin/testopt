@@ -92,6 +92,14 @@
       "commits_90d": 12,
       "commits_total": 12,
       "reason": "the CLI's clap definitions, whose doc comments are its help (the manual), and one dispatch to the modules; with names and exit codes in one home nothing left is a pass-through to deepen"
+    },
+    {
+      "suite": "rust",
+      "file": "src/probe.rs",
+      "prod_lines": 396,
+      "commits_90d": 7,
+      "commits_total": 7,
+      "reason": "deep enough: resolve, why and time hide profiling, process counting, the static scan and load-checked timing behind a test name; time_pair, median and fixed_wait are shared by coverage, ledger and survey, so one home each"
     }
   ],
   "kept_spans": [
