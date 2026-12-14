@@ -11,7 +11,14 @@
     }
   },
   "loosened": [],
-  "kept": [],
+  "kept": [
+    {
+      "suite": "rust",
+      "test": "testopt::bin/testopt::schedule::tests::replays_slots",
+      "hash": "eff75fdce5f0df34",
+      "reason": "asserts the exact slot replay (start order, which slot a test lands on, the saving of each) on literal times; the CLI test runs the same lines on real timings and can only bound them, so its assertions cannot hold these"
+    }
+  ],
   "kept_spans": [
     {
       "suite": "rust",
