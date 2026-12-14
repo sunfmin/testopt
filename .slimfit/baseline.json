@@ -12,6 +12,17 @@
   },
   "loosened": [],
   "kept": [],
+  "kept_spans": [
+    {
+      "suite": "rust",
+      "file": "src/coverage.rs",
+      "start": 64,
+      "end": 95,
+      "function": "runner",
+      "hash": "36f44d6c66af644b",
+      "reason": "The nextest wrapper: runs only as `testopt __cov-runner` in the process nextest spawns for each test inside a coverage job, and ends in exec, which replaces the process before its coverage profile is written, so even the CLI tests that run it record none of its lines. An in-process test cannot call it: it never returns."
+    }
+  ],
   "measured": {
     "rust": {
       "uncovered_lines": 409,
