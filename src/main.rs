@@ -606,3 +606,38 @@ fn run_cmd(cli: Cli, ws: Workspace, store: Store) -> Result<(Value, i32)> {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Each command's name (its hints' and its job's) and whether it may
+    /// run as a tmux job, as parsed from its command line.
+    #[test]
+    fn each_command_has_its_name_and_only_test_runners_are_jobs() {
+        let cases: &[(&[&str], &str, bool)] = &[
+            (&["record"], "record", true),
+            (&["rank"], "rank", false),
+            (&["why", "t"], "why", true),
+            (&["time", "t"], "time", true),
+            (&["covers", "t"], "covers", true),
+            (&["check", "HEAD"], "check", true),
+            (&["survey"], "survey", true),
+            (&["ledger"], "ledger", false),
+            (
+                &["ledger", "add", "--status", "kept", "--reason", "r"],
+                "ledger-add",
+                false,
+            ),
+            (&["status"], "status", false),
+            (&["wait"], "", false),
+            (&["tmux-kill"], "", false),
+        ];
+        for (args, name, runs) in cases {
+            let cli = Cli::try_parse_from(std::iter::once(&"testopt").chain(args.iter()))
+                .unwrap_or_else(|e| panic!("{args:?}: {e}"));
+            assert_eq!(cli.cmd.name(), *name, "{args:?}");
+            assert_eq!(cli.cmd.runs_tests(), *runs, "{args:?}");
+        }
+    }
+}
