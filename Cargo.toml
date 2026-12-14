@@ -2,7 +2,7 @@
 name = "testopt"
 version = "0.1.0"
 edition = "2024"
-description = "Find where a cargo-nextest suite's time goes, and check a faster suite kept its coverage"
+description = "Finds where a nextest suite's time goes and checks a faster one keeps coverage"
 license = "MIT"
 
 [workspace]
