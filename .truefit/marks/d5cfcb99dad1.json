@@ -1,0 +1,6 @@
+{
+  "mark": "not",
+  "sentence": "Never edit, commit to or push a target workspace testopt measures: measure a detached worktree of it under ./work, and remove it when done.",
+  "source": "CLAUDE.md:7",
+  "why": "a rule for the agent working in this repo (where to measure a target), not a behaviour of testopt; testopt's own never-writes promise is ADR 0001"
+}

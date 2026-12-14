@@ -3,3 +3,4 @@
 "CLAUDE.md" = "agent"
 "README.md" = "readme"
 "skills/testopt/*.md" = "skill"
+"docs/adr/*.md" = "adr"
