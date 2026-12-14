@@ -56,6 +56,15 @@
       "seconds": 5.9830000000000005,
       "suite_seconds": 45.842,
       "reason": "its time is what it checks: a test that spawns processes, timed twice on each of two real built trees, interleaved, and once more by time, with their CPU read from the real processes"
+    },
+    {
+      "suite": "rust",
+      "test": "testopt::cli::tests_on_one_line_down_different_arms_do_not_overlap_and_check_keeps_each_arm",
+      "kind": "slow-test",
+      "hash": "f0097709be3ba8fe",
+      "seconds": 5.5809999999999995,
+      "suite_seconds": 45.842,
+      "reason": "its time is a real covers run and a real check on the fixture, building it under branch coverage on two trees; arms are only seen in a real llvm-cov profile"
     }
   ],
   "kept_spans": [
