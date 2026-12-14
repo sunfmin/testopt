@@ -1,18 +1,1 @@
-{
-  "GOAL.md": {
-    "rehome": 6198
-  },
-  "README.md": {
-    "bytes": 16475,
-    "measurements": 4,
-    "paragraph": 690,
-    "pointers": [
-      "env.json",
-      "progress.json",
-      "result.json"
-    ]
-  },
-  "REPORT.md": {
-    "rehome": 30568
-  }
-}
+{}

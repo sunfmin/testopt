@@ -2,8 +2,8 @@
 # Apple Silicon and Intel macOS, makes this repository's release v<version>
 # of both archives and the Homebrew formula generated from them, and pushes
 # that formula to the tap (sunfmin/homebrew-tap). Every step is
-# `packaging/release.sh`, which is the release cut by hand as well (README,
-# "Cutting a release").
+# `packaging/release.sh`, which is the release cut by hand as well (its header
+# says each step).
 #
 # The release is made with this repository's own token, which may write this
 # repository but not another. The tap is a second repository, so pushing the
@@ -50,7 +50,7 @@ jobs:
           HOMEBREW_TAP_DEPLOY_KEY: ${{ secrets.HOMEBREW_TAP_DEPLOY_KEY }}
         run: |
           if [ -z "$HOMEBREW_TAP_DEPLOY_KEY" ]; then
-            echo "::error::No HOMEBREW_TAP_DEPLOY_KEY: the release is made, and its formula is not in sunfmin/homebrew-tap. Set the secret (an SSH deploy key that may write the tap) and run this workflow again, or push the formula by hand: packaging/release.sh build, package, then tap (README, Cutting a release)."
+            echo "::error::No HOMEBREW_TAP_DEPLOY_KEY: the release is made, and its formula is not in sunfmin/homebrew-tap. Set the secret (an SSH deploy key that may write the tap) and run this workflow again, or push the formula by hand: packaging/release.sh build, package, then tap (its header says each step)."
             exit 1
           fi
           key="$(mktemp)"

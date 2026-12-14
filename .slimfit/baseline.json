@@ -1,21 +1,122 @@
 {
   "suites": {
     "rust": {
-      "prod_lines": 5622,
-      "test_lines": 1217,
-      "tests": 27,
+      "prod_lines": 5668,
+      "test_lines": 1391,
+      "tests": 33,
       "failures": 0,
       "test_seconds": 41.484,
-      "covered_lines": 3761,
-      "uncovered_lines": 409
+      "covered_lines": 3831,
+      "uncovered_lines": 343
     }
   },
   "loosened": [],
-  "kept": [],
+  "kept": [
+    {
+      "suite": "rust",
+      "test": "testopt::bin/testopt::schedule::tests::replays_slots",
+      "hash": "eff75fdce5f0df34",
+      "reason": "asserts the exact slot replay (start order, which slot a test lands on, the saving of each) on literal times; the CLI test runs the same lines on real timings and can only bound them, so its assertions cannot hold these"
+    },
+    {
+      "suite": "rust",
+      "test": "testopt::bin/testopt::source::tests::a_call_into_another_workspace_crate_is_followed",
+      "hash": "900f9a5be1ef4b3e",
+      "reason": "asserts a call resolves into another workspace crate (dep::wait); the CLI fixture is one crate, and adding a second would change what every fixture test sees"
+    },
+    {
+      "suite": "rust",
+      "test": "testopt::bin/testopt::jobs::tests::a_job_runs_without_tmux_or_the_workspace",
+      "hash": "426e3664383eb741",
+      "reason": "asserts job_args strips every spelling of the workspace and tmux flags (-Cw, --workspace=w, --workspace w) to the exact command left; the tmux CLI test uses only -C <ws> and sees the result indirectly"
+    },
+    {
+      "suite": "rust",
+      "test": "testopt::cli::check_picks_its_scope_from_the_diff_and_names_what_it_cannot_see",
+      "kind": "slow-test",
+      "hash": "486a3b993ac24a67",
+      "seconds": 7.0489999999999995,
+      "suite_seconds": 45.842,
+      "reason": "its time is three real testopt check runs on the fixture: each builds the base tree (git archive) and the working tree under coverage and runs their tests; picking scope from a real diff with and without a cached base is what it checks"
+    },
+    {
+      "suite": "rust",
+      "test": "testopt::cli::check_fails_when_a_line_loses_its_only_test_and_passes_otherwise",
+      "kind": "slow-test",
+      "hash": "02ce6272eb89cb07",
+      "seconds": 5.657,
+      "suite_seconds": 45.842,
+      "reason": "its time is two real testopt check runs on the fixture, each building the base and the working tree under coverage and running their tests; a lost line is found only by measuring both trees"
+    },
+    {
+      "suite": "rust",
+      "test": "testopt::cli::a_changed_test_is_timed_on_both_trees_interleaved_with_its_cpu",
+      "kind": "slow-test",
+      "hash": "cbc404b287c83988",
+      "seconds": 5.9830000000000005,
+      "suite_seconds": 45.842,
+      "reason": "its time is what it checks: a test that spawns processes, timed twice on each of two real built trees, interleaved, and once more by time, with their CPU read from the real processes"
+    },
+    {
+      "suite": "rust",
+      "test": "testopt::cli::tests_on_one_line_down_different_arms_do_not_overlap_and_check_keeps_each_arm",
+      "kind": "slow-test",
+      "hash": "f0097709be3ba8fe",
+      "seconds": 5.5809999999999995,
+      "suite_seconds": 45.842,
+      "reason": "its time is a real covers run and a real check on the fixture, building it under branch coverage on two trees; arms are only seen in a real llvm-cov profile"
+    },
+    {
+      "suite": "rust",
+      "test": "testopt::cli::status_summaries_and_next_steps_lead_a_session",
+      "kind": "slow-test",
+      "hash": "c9b7fc0090e31d31",
+      "seconds": 5.622,
+      "suite_seconds": 45.842,
+      "reason": "its time is a real session against the fixture: record, rank, survey (why of the two slowest tests, one sleeping 1.5 s, one spawning six processes) and why; the next steps it checks come from those real results"
+    }
+  ],
+  "kept_files": [
+    {
+      "suite": "rust",
+      "file": "src/coverage.rs",
+      "prod_lines": 1124,
+      "commits_90d": 10,
+      "commits_total": 10,
+      "reason": "deep already: about 1100 lines behind check, covers and runner (and CheckOpts), the only items main uses; its churn is new behaviour behind those three, not callers learning more"
+    },
+    {
+      "suite": "rust",
+      "file": "src/main.rs",
+      "prod_lines": 472,
+      "commits_90d": 12,
+      "commits_total": 12,
+      "reason": "the CLI's clap definitions, whose doc comments are its help (the manual), and one dispatch to the modules; with names and exit codes in one home nothing left is a pass-through to deepen"
+    },
+    {
+      "suite": "rust",
+      "file": "src/probe.rs",
+      "prod_lines": 396,
+      "commits_90d": 7,
+      "commits_total": 7,
+      "reason": "deep enough: resolve, why and time hide profiling, process counting, the static scan and load-checked timing behind a test name; time_pair, median and fixed_wait are shared by coverage, ledger and survey, so one home each"
+    }
+  ],
+  "kept_spans": [
+    {
+      "suite": "rust",
+      "file": "src/coverage.rs",
+      "start": 64,
+      "end": 95,
+      "function": "runner",
+      "hash": "36f44d6c66af644b",
+      "reason": "The nextest wrapper: runs only as `testopt __cov-runner` in the process nextest spawns for each test inside a coverage job, and ends in exec, which replaces the process before its coverage profile is written, so even the CLI tests that run it record none of its lines. An in-process test cannot call it: it never returns."
+    }
+  ],
   "measured": {
     "rust": {
-      "uncovered_lines": 409,
-      "test_seconds": 41.484
+      "uncovered_lines": 343,
+      "test_seconds": 46.786
     }
   }
 }
