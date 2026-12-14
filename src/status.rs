@@ -46,36 +46,7 @@ pub fn status(ws: &Workspace, store: &Store) -> Value {
             "start_order_recorded": r.tests.iter().all(|t| t.start.is_some()),
         })
     });
-    // Jobs without a result: running, or ended without one (killed).
-    let mut jobs = vec![];
-    if let Ok(entries) = std::fs::read_dir(store.jobs_dir()) {
-        for e in entries.flatten() {
-            let dir = e.path();
-            if dir.join("result.json").exists() {
-                continue;
-            }
-            let fresh = std::fs::metadata(dir.join("log"))
-                .and_then(|m| m.modified())
-                .ok()
-                .and_then(|m| m.elapsed().ok())
-                .map(|d| d.as_secs() < 120);
-            let progress: Value = std::fs::read(dir.join("progress.json"))
-                .ok()
-                .and_then(|b| serde_json::from_slice(&b).ok())
-                .unwrap_or(Value::Null);
-            let exit = std::fs::read_to_string(dir.join("exit")).ok();
-            let state = match (exit, fresh) {
-                (Some(code), _) => format!("ended without a result (exit {})", code.trim()),
-                (None, Some(true)) => "running".to_string(),
-                (None, _) => "silent for 2+ minutes (killed?)".to_string(),
-            };
-            jobs.push(json!({
-                "job": e.file_name().to_string_lossy(),
-                "state": state,
-                "progress": progress,
-            }));
-        }
-    }
+    let jobs = unfinished_jobs(store);
     let survey = crate::survey::latest(store);
     let ledger = crate::ledger::show(store, 5).unwrap_or(Value::Null);
     let env = crate::env::load(store);
@@ -149,6 +120,40 @@ pub fn status(ws: &Workspace, store: &Store) -> Value {
     })
 }
 
+/// Jobs without a result: running, or ended without one (killed).
+fn unfinished_jobs(store: &Store) -> Vec<Value> {
+    let mut jobs = vec![];
+    if let Ok(entries) = std::fs::read_dir(store.jobs_dir()) {
+        for e in entries.flatten() {
+            let dir = e.path();
+            if dir.join("result.json").exists() {
+                continue;
+            }
+            let fresh = std::fs::metadata(dir.join("log"))
+                .and_then(|m| m.modified())
+                .ok()
+                .and_then(|m| m.elapsed().ok())
+                .map(|d| d.as_secs() < 120);
+            let progress: Value = std::fs::read(dir.join("progress.json"))
+                .ok()
+                .and_then(|b| serde_json::from_slice(&b).ok())
+                .unwrap_or(Value::Null);
+            let exit = std::fs::read_to_string(dir.join("exit")).ok();
+            let state = match (exit, fresh) {
+                (Some(code), _) => format!("ended without a result (exit {})", code.trim()),
+                (None, Some(true)) => "running".to_string(),
+                (None, _) => "silent for 2+ minutes (killed?)".to_string(),
+            };
+            jobs.push(json!({
+                "job": e.file_name().to_string_lossy(),
+                "state": state,
+                "progress": progress,
+            }));
+        }
+    }
+    jobs
+}
+
 /// The profiles the workspace's `.config/nextest.toml` names, but `default`.
 fn nextest_profiles(root: &std::path::Path) -> Vec<String> {
     let Ok(text) = std::fs::read_to_string(root.join(".config/nextest.toml")) else {
@@ -166,4 +171,58 @@ fn nextest_profiles(root: &std::path::Path) -> Vec<String> {
                 .collect()
         })
         .unwrap_or_default()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_job_without_a_result_is_running_ended_or_silent() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store {
+            dir: dir.path().to_path_buf(),
+        };
+        let job = |id: &str, files: &[(&str, &str)]| {
+            let d = store.jobs_dir().join(id);
+            std::fs::create_dir_all(&d).unwrap();
+            for (name, text) in files {
+                std::fs::write(d.join(name), text).unwrap();
+            }
+        };
+        job("1-done", &[("log", ""), ("result.json", "{}")]);
+        job("2-ended", &[("log", ""), ("exit", "3\n")]);
+        job(
+            "3-running",
+            &[("log", "x"), ("progress.json", r#"{"done":1}"#)],
+        );
+        job("4-silent", &[]);
+        let mut got: Vec<(String, String, Value)> = unfinished_jobs(&store)
+            .into_iter()
+            .map(|j| {
+                (
+                    j["job"].as_str().unwrap().to_string(),
+                    j["state"].as_str().unwrap().to_string(),
+                    j["progress"].clone(),
+                )
+            })
+            .collect();
+        got.sort_by(|a, b| a.0.cmp(&b.0));
+        assert_eq!(
+            got,
+            vec![
+                (
+                    "2-ended".into(),
+                    "ended without a result (exit 3)".into(),
+                    Value::Null
+                ),
+                ("3-running".into(), "running".into(), json!({"done": 1})),
+                (
+                    "4-silent".into(),
+                    "silent for 2+ minutes (killed?)".into(),
+                    Value::Null
+                ),
+            ]
+        );
+    }
 }
