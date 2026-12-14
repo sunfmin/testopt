@@ -23,6 +23,12 @@
       "test": "testopt::bin/testopt::source::tests::a_call_into_another_workspace_crate_is_followed",
       "hash": "900f9a5be1ef4b3e",
       "reason": "asserts a call resolves into another workspace crate (dep::wait); the CLI fixture is one crate, and adding a second would change what every fixture test sees"
+    },
+    {
+      "suite": "rust",
+      "test": "testopt::bin/testopt::jobs::tests::a_job_runs_without_tmux_or_the_workspace",
+      "hash": "426e3664383eb741",
+      "reason": "asserts job_args strips every spelling of the workspace and tmux flags (-Cw, --workspace=w, --workspace w) to the exact command left; the tmux CLI test uses only -C <ws> and sees the result indirectly"
     }
   ],
   "kept_spans": [
