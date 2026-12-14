@@ -171,3 +171,42 @@ pub fn run(ws: &Workspace, store: &Store, once: bool, interval: Duration) -> Res
         std::thread::sleep(interval);
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_job_without_progress_shows_its_log_s_last_three_lines_cut_to_width() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store {
+            dir: dir.path().to_path_buf(),
+        };
+        let job = store.jobs_dir().join("20261215-job");
+        std::fs::create_dir_all(&job).unwrap();
+        let long = "x".repeat(120);
+        std::fs::write(job.join("log"), format!("one\ntwo\nthree\nfour\n{long}\n")).unwrap();
+        let ws = Workspace {
+            root: dir.path().to_path_buf(),
+            target_dir: dir.path().join("target"),
+            id: "ws".into(),
+            packages: vec![],
+        };
+        let f = frame(&ws, &store);
+        let job_part: Vec<&str> = f
+            .lines()
+            .skip_while(|l| !l.starts_with("job "))
+            .take_while(|l| !l.is_empty())
+            .collect();
+        let cut = format!("  {}", "x".repeat(110));
+        assert_eq!(
+            job_part,
+            vec![
+                "job 20261215-job: running",
+                "  three",
+                "  four",
+                cut.as_str()
+            ]
+        );
+    }
+}
