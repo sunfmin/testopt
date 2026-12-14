@@ -38,6 +38,15 @@
       "seconds": 7.0489999999999995,
       "suite_seconds": 45.842,
       "reason": "its time is three real testopt check runs on the fixture: each builds the base tree (git archive) and the working tree under coverage and runs their tests; picking scope from a real diff with and without a cached base is what it checks"
+    },
+    {
+      "suite": "rust",
+      "test": "testopt::cli::check_fails_when_a_line_loses_its_only_test_and_passes_otherwise",
+      "kind": "slow-test",
+      "hash": "02ce6272eb89cb07",
+      "seconds": 5.657,
+      "suite_seconds": 45.842,
+      "reason": "its time is two real testopt check runs on the fixture, each building the base and the working tree under coverage and running their tests; a lost line is found only by measuring both trees"
     }
   ],
   "kept_spans": [
