@@ -65,6 +65,15 @@
       "seconds": 5.5809999999999995,
       "suite_seconds": 45.842,
       "reason": "its time is a real covers run and a real check on the fixture, building it under branch coverage on two trees; arms are only seen in a real llvm-cov profile"
+    },
+    {
+      "suite": "rust",
+      "test": "testopt::cli::status_summaries_and_next_steps_lead_a_session",
+      "kind": "slow-test",
+      "hash": "c9b7fc0090e31d31",
+      "seconds": 5.622,
+      "suite_seconds": 45.842,
+      "reason": "its time is a real session against the fixture: record, rank, survey (why of the two slowest tests, one sleeping 1.5 s, one spawning six processes) and why; the next steps it checks come from those real results"
     }
   ],
   "kept_spans": [
