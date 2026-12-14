@@ -229,25 +229,47 @@ enum LedgerCmd {
     },
 }
 
+impl Cmd {
+    /// The command's name, as its answer's hints and its job know it; ""
+    /// for a command whose answer has none.
+    fn name(&self) -> &'static str {
+        match self {
+            Cmd::Record { .. } => "record",
+            Cmd::Rank { .. } => "rank",
+            Cmd::Why { .. } => "why",
+            Cmd::Time { .. } => "time",
+            Cmd::Covers { .. } => "covers",
+            Cmd::Check { .. } => "check",
+            Cmd::Survey { .. } => "survey",
+            Cmd::Ledger { add: None, .. } => "ledger",
+            Cmd::Ledger { add: Some(_), .. } => "ledger-add",
+            Cmd::Status => "status",
+            _ => "",
+        }
+    }
+
+    /// The commands that run tests, and so can take minutes: each can run
+    /// as a tmux job.
+    fn runs_tests(&self) -> bool {
+        matches!(
+            self,
+            Cmd::Record { .. }
+                | Cmd::Check { .. }
+                | Cmd::Survey { .. }
+                | Cmd::Covers { .. }
+                | Cmd::Time { .. }
+                | Cmd::Why { .. }
+        )
+    }
+}
+
 fn main() {
     let args: Vec<String> = std::env::args().collect();
     if args.get(1).map(String::as_str) == Some("__cov-runner") {
         coverage::runner(&args[2..]);
     }
     let cli = Cli::parse();
-    let name = match &cli.cmd {
-        Cmd::Record { .. } => "record",
-        Cmd::Rank { .. } => "rank",
-        Cmd::Why { .. } => "why",
-        Cmd::Time { .. } => "time",
-        Cmd::Covers { .. } => "covers",
-        Cmd::Check { .. } => "check",
-        Cmd::Survey { .. } => "survey",
-        Cmd::Ledger { add: None, .. } => "ledger",
-        Cmd::Ledger { add: Some(_), .. } => "ledger-add",
-        Cmd::Status => "status",
-        _ => "",
-    };
+    let name = cli.cmd.name();
     match run(cli, &args[1..]) {
         Ok((mut v, code)) => {
             hints::annotate(name, &mut v);
@@ -272,17 +294,9 @@ fn run(cli: Cli, raw_args: &[String]) -> Result<(Value, i32)> {
     } else {
         ws
     };
-    // The commands that run tests, and so can take minutes: each can run as
-    // a tmux job. A short one asked to is refused, not run in the foreground.
-    let kind = match cli.cmd {
-        Cmd::Record { .. } => Some("record"),
-        Cmd::Check { .. } => Some("check"),
-        Cmd::Survey { .. } => Some("survey"),
-        Cmd::Covers { .. } => Some("covers"),
-        Cmd::Time { .. } => Some("time"),
-        Cmd::Why { .. } => Some("why"),
-        _ => None,
-    };
+    // A short command asked to run as a tmux job is refused, not run in the
+    // foreground.
+    let kind = cli.cmd.runs_tests().then(|| cli.cmd.name());
     let strict = matches!(cli.cmd, Cmd::Time { strict: true, .. });
     if cli.tmux {
         let Some(kind) = kind else {
@@ -396,11 +410,7 @@ fn run_cmd(cli: Cli, ws: Workspace, store: Store) -> Result<(Value, i32)> {
             strict,
         } => {
             let v = probe::time(&ws, &store, &test, &profile, n, max_load_per_core)?;
-            let code = if strict && v["reliable"] == false {
-                3
-            } else {
-                0
-            };
+            let code = exit_code("time", &v, strict);
             Ok((v, code))
         }
         Cmd::Covers {
@@ -445,7 +455,7 @@ fn run_cmd(cli: Cli, ws: Workspace, store: Store) -> Result<(Value, i32)> {
             let r = coverage::check(&ws, &store, &opts, &|m| job.note(m));
             job.finish(&r)?;
             let v = r?;
-            let code = if v["pass"] == true { 0 } else { 1 };
+            let code = exit_code("check", &v, false);
             Ok((v, code))
         }
         Cmd::Dash { once, interval } => {
