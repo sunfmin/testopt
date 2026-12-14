@@ -919,6 +919,35 @@ mod tests {
     }
 
     #[test]
+    fn a_test_a_macro_generates_is_located_at_its_first_naming_line() {
+        let (_d, idx) = index(&[
+            ("main.rs", "// a_case is written in cases\nmod cases;\n"),
+            (
+                "cases.rs",
+                "macro_rules! case { ($n:ident) => { #[test] fn $n() {} }; }\ncase!(a_case_two);\ncase!(a_case);\n#[test]\nfn plain() {}\n",
+            ),
+        ]);
+        let at = |name: &str| {
+            idx.locate(&TestId {
+                binary_id: "x".into(),
+                name: name.into(),
+            })
+            .map(|(p, line, generated)| {
+                (
+                    p.file_name().unwrap().to_string_lossy().into_owned(),
+                    line,
+                    generated,
+                )
+            })
+        };
+        // Its module's own file, not the crate root that also names it,
+        // and the whole word, not `a_case_two`.
+        assert_eq!(at("cases::a_case"), Some(("cases.rs".into(), 3, true)));
+        assert_eq!(at("cases::plain"), Some(("cases.rs".into(), 5, false)));
+        assert_eq!(at("cases::absent"), None);
+    }
+
+    #[test]
     fn a_call_into_another_workspace_crate_is_followed() {
         let (dir, mut idx) = index(&[
             ("t.rs", "#[test]\nfn t() {\n    dep::wait();\n}\n"),
