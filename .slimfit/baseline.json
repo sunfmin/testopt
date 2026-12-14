@@ -47,6 +47,15 @@
       "seconds": 5.657,
       "suite_seconds": 45.842,
       "reason": "its time is two real testopt check runs on the fixture, each building the base and the working tree under coverage and running their tests; a lost line is found only by measuring both trees"
+    },
+    {
+      "suite": "rust",
+      "test": "testopt::cli::a_changed_test_is_timed_on_both_trees_interleaved_with_its_cpu",
+      "kind": "slow-test",
+      "hash": "cbc404b287c83988",
+      "seconds": 5.9830000000000005,
+      "suite_seconds": 45.842,
+      "reason": "its time is what it checks: a test that spawns processes, timed twice on each of two real built trees, interleaved, and once more by time, with their CPU read from the real processes"
     }
   ],
   "kept_spans": [
