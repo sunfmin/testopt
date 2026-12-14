@@ -290,7 +290,8 @@ cargo clippy --all-targets -- -D warnings
 cargo nextest run          # unit tests, and tests/cli.rs against tests/fixture
 ```
 
-CI (`.github/workflows/ci.yml`) runs the same on Linux and macOS.
+`./gate.sh`, run on every landing, adds the release script's checks and the
+fits; `slimfit check` runs the tests. CI runs the above on Linux and macOS.
 
 `tests/fixture` is a tiny workspace with:
 

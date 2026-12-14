@@ -1,0 +1,5 @@
+# The ties truefit holds (`truefit --help`). The repo keeps its decisions in
+# CLAUDE.md; testopt drives cargo, nextest and tmux for real in its tests
+# (tests/fixture), through no stand-in.
+[promises]
+sources = ["CLAUDE.md"]

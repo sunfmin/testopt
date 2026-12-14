@@ -1,0 +1,24 @@
+# How factorium gates and cuts testopt (`factorium help factorium-toml`).
+
+# No `slow`: the release build is the release workflow's, on the tag.
+[gate]
+fast = "./gate.sh"
+fast_limit = 900
+# Records only their own tools write (`docfit ratchet`, `slimfit ratchet`).
+regenerated = [".docfit/baseline.json", ".slimfit/baseline.json"]
+
+# A cut commits the version and pushes its tag, which runs the release
+# workflow (.github/workflows/release.yml), as a tag pushed by hand does:
+# both macOS binaries, the release, the formula to the tap. release.sh waits
+# for that run (at most 1500s) and checks the tap has the version.
+[cut]
+steps = ["packaging/release.sh cut $FACTORIUM_VERSION"]
+formula = "sunfmin/tap/testopt"
+limit = 1800
+
+# slimfit's, truefit's and docfit's tasks, filed as issues while the host is
+# idle. No steps: no check is too slow for the gate.
+[idle]
+tasks = "slimfit --version && truefit --version && docfit --version && slimfit next --all && truefit next --all && docfit next --all"
+every = 86400
+limit = 3600
