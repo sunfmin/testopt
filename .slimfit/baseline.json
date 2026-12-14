@@ -84,6 +84,14 @@
       "commits_90d": 10,
       "commits_total": 10,
       "reason": "deep already: about 1100 lines behind check, covers and runner (and CheckOpts), the only items main uses; its churn is new behaviour behind those three, not callers learning more"
+    },
+    {
+      "suite": "rust",
+      "file": "src/main.rs",
+      "prod_lines": 472,
+      "commits_90d": 12,
+      "commits_total": 12,
+      "reason": "the CLI's clap definitions, whose doc comments are its help (the manual), and one dispatch to the modules; with names and exit codes in one home nothing left is a pass-through to deepen"
     }
   ],
   "kept_spans": [
