@@ -260,14 +260,23 @@ session.
 
 ## Cutting a release
 
-Set the version in `Cargo.toml`, land it on `main`, and push the tag
-`v<version>` at that commit. `.github/workflows/release.yml` then:
+factorium cuts it (`[cut]` in `factorium.toml`): `packaging/release.sh cut
+v<version>` commits the version to `Cargo.toml`, pushes the tag, waits for
+the release run it starts and checks the tap has the version. A tag pushed
+by hand, at a commit whose `Cargo.toml` has that version, does the same.
+`.github/workflows/release.yml` then:
 
 - builds both macOS binaries on stable Rust;
 - checks each says `testopt <version>`;
 - makes this repository's release `v<version>` from the archives;
 - pushes `Formula/testopt.rb` to `sunfmin/homebrew-tap`, with the secret
   `HOMEBREW_TAP_DEPLOY_KEY`: a deploy key that may write the tap.
+
+The formula's `desc` is `Cargo.toml`'s `description`, and a release refuses
+one Homebrew would list badly (`packaging/release.sh` says which).
+`skills/testopt/SKILL.md` makes the formula an agent tool's: `# audience:
+agent`, and `# agent-when:` with the skill's description.
+`packaging/release.sh dry` writes the formula without building anything.
 
 Every step is `packaging/release.sh`. By hand, at the tag's commit:
 `packaging/release.sh check v<version>`, then `build`, `package` and
@@ -281,7 +290,8 @@ cargo clippy --all-targets -- -D warnings
 cargo nextest run          # unit tests, and tests/cli.rs against tests/fixture
 ```
 
-CI (`.github/workflows/ci.yml`) runs the same on Linux and macOS.
+`./gate.sh`, run on every landing, adds the release script's checks and the
+fits; `slimfit check` runs the tests. CI runs the above on Linux and macOS.
 
 `tests/fixture` is a tiny workspace with:
 

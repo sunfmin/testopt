@@ -1,0 +1,6 @@
+{
+  "mark": "not",
+  "sentence": "The goal, acceptance and boundaries: GOAL.md (its only home). Progress and evidence: REPORT.md. Scratch and measurement worktrees go under ./work (ignored).",
+  "source": "CLAUDE.md:3",
+  "why": "says where the goal, the report and scratch trees live: a pointer for the agent, not a behaviour of testopt"
+}

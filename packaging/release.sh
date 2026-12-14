@@ -10,10 +10,24 @@
 #                               dist/testopt-<version>-macos-<arch>.tar.gz, with
 #                               dist/SHA256SUMS and the formula dist/testopt.rb
 #   release.sh formula          the Homebrew formula for the archives in dist/
+#   release.sh dry              the formula with no archives (zero sha256s) to
+#                               dist/testopt.rb, checked: refuses what a release
+#                               would refuse, builds and publishes nothing
 #   release.sh release          what is in dist/ to this repository's release
 #                               v<version>, which the formula downloads from
 #   release.sh tap              dist/testopt.rb to the tap, as Formula/testopt.rb
 #   release.sh publish          release, then tap
+#   release.sh cut <tag>        what factorium's cut runs (factorium.toml):
+#                               <tag>'s version committed to Cargo.toml, the
+#                               tag pushed, which runs the release workflow;
+#                               waits for that run, then checks the tap has it
+#
+# The formula's desc is Cargo.toml's description, its one home. A release
+# refuses one that is empty, over 80 characters (Homebrew's cap), starts with
+# the tool's name, says "binary" or "parses a command", or ends with a period.
+# With skills/testopt/SKILL.md the formula says it is made for agents:
+# `# audience: agent`, and `# agent-when: ` with the skill's description, which
+# must begin "Use when".
 #
 # A release by hand is `check`, `build`, `package`, `publish`, at the tag's
 # commit, from a shell where `gh` and `git` may write this repository and the
@@ -59,6 +73,101 @@ packaged() {
             exit 1
         }
     done
+}
+
+# Cargo.toml's description: the formula's desc.
+description() {
+    sed -n 's/^description = "\(.*\)"$/\1/p' Cargo.toml | head -n1
+}
+
+# Fails, naming the rule, unless the desc is one Homebrew lists well.
+check_desc() {
+    d=$(description)
+    why=
+    lower=$(printf '%s' "$d" | tr '[:upper:]' '[:lower:]')
+    if [ -z "$d" ]; then
+        why="it is empty"
+    elif [ "${#d}" -gt 80 ]; then
+        why="it is ${#d} characters, over Homebrew's 80"
+    else
+        case "$lower" in
+        "$NAME"*) why="it starts with the tool's name" ;;
+        *binary*) why="it says \"binary\"" ;;
+        *"parses a command"*) why="it says \"parses a command\"" ;;
+        *.) why="it ends with a period" ;;
+        esac
+    fi
+    [ -z "$why" ] && return
+    echo "release: Cargo.toml's description \"$d\" cannot be the formula's desc: $why. Say in one English sentence what the tool does, at most 80 characters, not starting with its name, without \"binary\" or \"parses a command\", no period at the end" >&2
+    exit 1
+}
+
+SKILL=skills/$NAME/SKILL.md
+
+# The skill's description, on one line; empty without a skill.
+skill_when() {
+    [ -f "$SKILL" ] || return 0
+    sed -n '/^---$/,/^---$/s/^description: *//p' "$SKILL" | head -n1
+}
+
+# Fails unless a skill, when there is one, says when to use the tool.
+check_skill() {
+    [ -f "$SKILL" ] || return 0
+    case "$(skill_when)" in
+    "Use when"*) ;;
+    *)
+        echo "release: $SKILL's description must begin \"Use when\": it is the formula's agent-when line" >&2
+        exit 1
+        ;;
+    esac
+}
+
+# The formula, for archives of these sha256s (Apple Silicon, then Intel).
+formula() {
+    check_desc
+    check_skill
+    base=https://github.com/$REPO/releases/download/v$(version)
+    echo "class Testopt < Formula"
+    if [ -f "$SKILL" ]; then
+        echo "  # audience: agent"
+        echo "  # agent-when: $(skill_when)"
+    fi
+    cat <<FORMULA
+  desc "$(description)"
+  homepage "https://github.com/$REPO"
+  version "$(version)"
+
+  depends_on :macos
+
+  on_arm do
+    url "$base/$(archive arm64)"
+    sha256 "$1"
+  end
+  on_intel do
+    url "$base/$(archive x86_64)"
+    sha256 "$2"
+  end
+
+  def install
+    bin.install "testopt"
+  end
+
+  def caveats
+    <<~EOS
+      testopt drives the target workspace's own cargo. Every command needs
+      cargo-nextest; covers and check also need cargo-llvm-cov and llvm-tools:
+        cargo install cargo-nextest --locked
+        cargo install cargo-llvm-cov --version 0.9.1 --locked
+        rustup component add llvm-tools
+      --tmux needs tmux.
+    EOS
+  end
+
+  test do
+    assert_equal "testopt #{version}", shell_output("#{bin}/testopt --version").strip
+  end
+end
+FORMULA
 }
 
 case "${1:-}" in
@@ -132,51 +241,21 @@ package)
         echo "$DIST/$(archive "$arch")"
     done
     (cd "$DIST" && for arch in $ARCHES; do shasum -a 256 "$(archive "$arch")"; done) > "$DIST/SHA256SUMS"
-    "$0" formula > "$DIST/$NAME.rb"
+    formula "$(sha "$DIST/$(archive arm64)")" "$(sha "$DIST/$(archive x86_64)")" > "$DIST/$NAME.rb"
     ruby -c "$DIST/$NAME.rb" >/dev/null
     echo "$DIST/SHA256SUMS"
     echo "$DIST/$NAME.rb"
     ;;
 formula)
     packaged
-    base=https://github.com/$REPO/releases/download/v$(version)
-    cat <<FORMULA
-class Testopt < Formula
-  desc "Find where a cargo-nextest suite's time goes, and check a faster suite kept its coverage"
-  homepage "https://github.com/$REPO"
-  version "$(version)"
-
-  depends_on :macos
-
-  on_arm do
-    url "$base/$(archive arm64)"
-    sha256 "$(sha "$DIST/$(archive arm64)")"
-  end
-  on_intel do
-    url "$base/$(archive x86_64)"
-    sha256 "$(sha "$DIST/$(archive x86_64)")"
-  end
-
-  def install
-    bin.install "testopt"
-  end
-
-  def caveats
-    <<~EOS
-      testopt drives the target workspace's own cargo. Every command needs
-      cargo-nextest; covers and check also need cargo-llvm-cov and llvm-tools:
-        cargo install cargo-nextest --locked
-        cargo install cargo-llvm-cov --version 0.9.1 --locked
-        rustup component add llvm-tools
-      --tmux needs tmux.
-    EOS
-  end
-
-  test do
-    assert_equal "testopt #{version}", shell_output("#{bin}/testopt --version").strip
-  end
-end
-FORMULA
+    formula "$(sha "$DIST/$(archive arm64)")" "$(sha "$DIST/$(archive x86_64)")"
+    ;;
+dry)
+    zero=0000000000000000000000000000000000000000000000000000000000000000
+    mkdir -p "$DIST"
+    formula $zero $zero > "$DIST/$NAME.rb"
+    ruby -c "$DIST/$NAME.rb" >/dev/null
+    echo "$DIST/$NAME.rb"
     ;;
 release)
     packaged
@@ -232,8 +311,56 @@ publish)
     "$0" release
     "$0" tap
     ;;
+cut)
+    tag=${2:?usage: release.sh cut <tag>}
+    echo "$tag" | grep -Eqx 'v[0-9]+\.[0-9]+\.[0-9]+' || {
+        echo "release: the tag \"$tag\" is not v<major>.<minor>.<patch>" >&2
+        exit 1
+    }
+    started=$(date +%s)
+    # Room for a release run (about 70s on 2026-11-16) and a queue for a runner.
+    limit=${RELEASE_WAIT_LIMIT:-1500}
+    # What the release workflow would refuse, refused before anything is pushed.
+    DIST=$(mktemp -d) "$0" dry >/dev/null
+    # The version is committed, so the tag's commit builds at it.
+    want=${tag#v}
+    sed -i.bak "1,/^version = /s/^version = .*/version = \"$want\"/" Cargo.toml && rm Cargo.toml.bak
+    cargo update -w --offline --quiet
+    if ! git diff --quiet -- Cargo.toml Cargo.lock; then
+        git commit --quiet -m "$NAME $want" -- Cargo.toml Cargo.lock
+    fi
+    "$0" check "$tag"
+    # The tag runs the release workflow, which builds, releases and taps.
+    git push --quiet origin "HEAD:refs/tags/$tag"
+    run=
+    while :; do
+        state=$(gh run list -R "$REPO" --workflow release.yml --branch "$tag" --limit 1 \
+            --json databaseId,status,conclusion --jq '.[] | "\(.databaseId) \(.status) \(.conclusion)"') ||
+            state=
+        run=${state%% *}
+        case "$state" in
+        *" completed success") break ;;
+        *" completed "*)
+            echo "release: the release run $run of $tag ended '${state#* }': gh run view $run -R $REPO --log-failed" >&2
+            gh run view "$run" -R "$REPO" --log-failed >&2 || true
+            exit 1
+            ;;
+        esac
+        [ $(($(date +%s) - started)) -lt "$limit" ] || {
+            echo "release: the release run of $tag is not done after ${limit}s (${state:-not started}): gh run list -R $REPO --workflow release.yml" >&2
+            exit 1
+        }
+        sleep "${RELEASE_POLL:-15}"
+    done
+    tapped=$(gh api "repos/$TAP/contents/Formula/$NAME.rb" --jq .content | base64 -d) || tapped=
+    printf '%s\n' "$tapped" | grep -qx "  version \"$want\"" || {
+        echo "release: the release run $run is green, and the tap's Formula/$NAME.rb is not $want" >&2
+        exit 1
+    }
+    echo "release: $NAME $tag is published ($(($(date +%s) - started))s)"
+    ;;
 *)
-    sed -n '2,24p' "$0" >&2
+    sed -n '2,39p' "$0" >&2
     exit 2
     ;;
 esac
