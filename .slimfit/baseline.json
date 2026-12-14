@@ -76,6 +76,16 @@
       "reason": "its time is a real session against the fixture: record, rank, survey (why of the two slowest tests, one sleeping 1.5 s, one spawning six processes) and why; the next steps it checks come from those real results"
     }
   ],
+  "kept_files": [
+    {
+      "suite": "rust",
+      "file": "src/coverage.rs",
+      "prod_lines": 1124,
+      "commits_90d": 10,
+      "commits_total": 10,
+      "reason": "deep already: about 1100 lines behind check, covers and runner (and CheckOpts), the only items main uses; its churn is new behaviour behind those three, not callers learning more"
+    }
+  ],
   "kept_spans": [
     {
       "suite": "rust",
