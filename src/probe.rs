@@ -38,11 +38,18 @@ pub fn resolve(ws: &Workspace, store: &Store, query: &str) -> Result<TestId> {
         }
     }
     let listed = nextest::list(ws, None, &[])?;
-    let found: Vec<TestId> = listed
-        .into_iter()
-        .map(|l| l.id)
-        .filter(|id| matches(&id.name))
-        .collect();
+    the_one(
+        query,
+        listed
+            .into_iter()
+            .map(|l| l.id)
+            .filter(|id| matches(&id.name))
+            .collect(),
+    )
+}
+
+/// The one test of those `query` named, or why there is not one.
+fn the_one(query: &str, found: Vec<TestId>) -> Result<TestId> {
     match found.len() {
         1 => Ok(found[0].clone()),
         0 => bail!("no test named `{query}`"),
@@ -456,6 +463,24 @@ mod tests {
             via: vec![],
             reached: 1,
         }
+    }
+
+    #[test]
+    fn a_query_naming_several_tests_lists_each_by_binary_and_name() {
+        let id = |b: &str, n: &str| TestId {
+            binary_id: b.into(),
+            name: n.into(),
+        };
+        let err = the_one("t", vec![id("a", "m::t"), id("b", "n::t")]).unwrap_err();
+        assert_eq!(
+            err.to_string(),
+            "`t` names 2 tests; give `<binary-id> <name>`: a m::t, b n::t"
+        );
+        assert_eq!(the_one("t", vec![id("a", "m::t")]).unwrap().binary_id, "a");
+        assert_eq!(
+            the_one("t", vec![]).unwrap_err().to_string(),
+            "no test named `t`"
+        );
     }
 
     #[test]

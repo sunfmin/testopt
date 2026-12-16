@@ -1,13 +1,13 @@
 {
   "suites": {
     "rust": {
-      "prod_lines": 5668,
-      "test_lines": 1391,
-      "tests": 33,
+      "prod_lines": 5673,
+      "test_lines": 1455,
+      "tests": 34,
       "failures": 0,
-      "test_seconds": 41.484,
-      "covered_lines": 3831,
-      "uncovered_lines": 343
+      "test_seconds": 40.466,
+      "covered_lines": 3864,
+      "uncovered_lines": 314
     }
   },
   "loosened": [],
@@ -74,6 +74,33 @@
       "seconds": 5.622,
       "suite_seconds": 45.842,
       "reason": "its time is a real session against the fixture: record, rank, survey (why of the two slowest tests, one sleeping 1.5 s, one spawning six processes) and why; the next steps it checks come from those real results"
+    },
+    {
+      "suite": "rust",
+      "test": "testopt::cli::check_maps_lines_moved_by_an_edit_above_them",
+      "kind": "slow-test",
+      "hash": "fad6b8c3ef1261ac",
+      "seconds": 2.699,
+      "suite_seconds": 40.466,
+      "reason": "its time is a real testopt check on the fixture: the base tree and the edited working tree each built under coverage and their tests run; lines moved by an edit are mapped only between two real llvm-cov profiles"
+    },
+    {
+      "suite": "rust",
+      "test": "testopt::cli::time_gives_median_and_spread_and_flags_a_loaded_host",
+      "kind": "slow-test",
+      "hash": "37179de7068f3f24",
+      "seconds": 2.465,
+      "suite_seconds": 40.466,
+      "reason": "its time is real testopt time runs on the fixture: it builds the fixture and times its sleeping test alone, three times and once more, reading the host's load around each; median, spread and the loaded-host flag come only from real timed processes"
+    },
+    {
+      "suite": "rust",
+      "test": "testopt::cli::covers_finds_a_test_whose_lines_another_covers",
+      "kind": "slow-test",
+      "hash": "5b9661748805e7d5",
+      "seconds": 2.419,
+      "suite_seconds": 40.466,
+      "reason": "its time is two real testopt covers runs on the fixture: one coverage build (it checks the build layout left in target/testopt-cov) and the tests run under llvm-cov, the second comparing against the first's cached profiles; which lines another test covers is only seen in real profiles"
     }
   ],
   "kept_files": [
@@ -100,6 +127,30 @@
       "commits_90d": 7,
       "commits_total": 7,
       "reason": "deep enough: resolve, why and time hide profiling, process counting, the static scan and load-checked timing behind a test name; time_pair, median and fixed_wait are shared by coverage, ledger and survey, so one home each"
+    },
+    {
+      "suite": "rust",
+      "file": "src/source.rs",
+      "prod_lines": 736,
+      "commits_90d": 7,
+      "commits_total": 7,
+      "reason": "deep already: the syn-read module tree, its call resolution by Rust's module rules and the waits found in a body sit behind Index (of_binary, with_workspace_libs, locate, test_fn, body_tokens), scan and test_code_lines; callers (probe, record, coverage) never see syn; its churn is new kinds of waits and module rules behind that same interface"
+    },
+    {
+      "suite": "rust",
+      "file": "src/nextest.rs",
+      "prod_lines": 488,
+      "commits_90d": 5,
+      "commits_total": 5,
+      "reason": "deep already: the tool config file, the profile it inherits, JUnit and progress parsing and thread resolution sit behind start/run/list/threads and the TestId, TestTime, Spec and Progress they speak; no caller builds a nextest command line; its churn is new behaviour behind those"
+    },
+    {
+      "suite": "rust",
+      "file": "src/procs.rs",
+      "prod_lines": 411,
+      "commits_90d": 5,
+      "commits_total": 5,
+      "reason": "deep already: per-platform process listing, argv and CPU reads behind Sampler (start, finish) and three summaries of what it saw (busy_seconds, peak_concurrency, group_by); about half its lines are the macOS and Linux readers of one interface, so splitting it would only spread one concept"
     }
   ],
   "kept_spans": [
@@ -115,8 +166,8 @@
   ],
   "measured": {
     "rust": {
-      "uncovered_lines": 343,
-      "test_seconds": 46.786
+      "uncovered_lines": 314,
+      "test_seconds": 40.466
     }
   }
 }
