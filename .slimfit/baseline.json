@@ -135,6 +135,14 @@
       "commits_90d": 7,
       "commits_total": 7,
       "reason": "deep already: the syn-read module tree, its call resolution by Rust's module rules and the waits found in a body sit behind Index (of_binary, with_workspace_libs, locate, test_fn, body_tokens), scan and test_code_lines; callers (probe, record, coverage) never see syn; its churn is new kinds of waits and module rules behind that same interface"
+    },
+    {
+      "suite": "rust",
+      "file": "src/nextest.rs",
+      "prod_lines": 488,
+      "commits_90d": 5,
+      "commits_total": 5,
+      "reason": "deep already: the tool config file, the profile it inherits, JUnit and progress parsing and thread resolution sit behind start/run/list/threads and the TestId, TestTime, Spec and Progress they speak; no caller builds a nextest command line; its churn is new behaviour behind those"
     }
   ],
   "kept_spans": [
