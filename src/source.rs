@@ -995,6 +995,7 @@ fn t() {
     let c = Config { gate_seconds: 5, ..x };
     for _ in 0..3 { run("sh", "sleep 0.2"); }
     rx.recv_timeout(Duration::from_millis(500));
+    script!(sh => "sleep 3", { "gate_seconds: 7" });
 }
 "#,
         )]);
@@ -1011,6 +1012,10 @@ fn t() {
                 ("limit", Some(5.0), 6, false),
                 ("shell-sleep", Some(0.2), 7, true),
                 ("timeout-wait", Some(0.5), 8, false),
+                // A macro whose arguments are no expressions: its strings,
+                // nested groups' too.
+                ("shell-sleep", Some(3.0), 9, false),
+                ("limit", Some(7.0), 9, false),
             ]
         );
     }
