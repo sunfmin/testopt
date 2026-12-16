@@ -11,14 +11,18 @@ fast_limit = 900
 # Records only their own tools write (`docfit ratchet`, `slimfit ratchet`).
 regenerated = [".docfit/baseline.json", ".slimfit/baseline.json"]
 
-# A cut commits the version and pushes its tag, which runs the release
-# workflow (.github/workflows/release.yml), as a tag pushed by hand does:
-# both macOS binaries, the release, the formula to the tap. release.sh waits
-# for that run (at most 1500s) and checks the tap has the version.
+# A cut's step commits the version, checked as a release would check it, and
+# asks nothing of GitHub. Its wait, off the heavy queue, pushes the tag, which
+# runs the release workflow (.github/workflows/release.yml) as a tag pushed by
+# hand does: both macOS binaries, the release, the formula to the tap. It waits
+# for that run, runs again one GitHub gave no runner, and checks the tap has
+# the version; red, it takes the tag back (`packaging/release.sh`). Its own
+# limit, 2400s, is within `limit`.
 [cut]
-steps = ["packaging/release.sh cut $FACTORIUM_VERSION"]
+steps = ["packaging/release.sh prepare $FACTORIUM_VERSION"]
+wait = "packaging/release.sh push $FACTORIUM_VERSION"
 formula = "sunfmin/tap/testopt"
-limit = 1800
+limit = 2700
 
 # slimfit's, truefit's and docfit's tasks, filed as issues while the host is
 # idle. No steps: no check is too slow for the gate.
