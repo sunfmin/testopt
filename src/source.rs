@@ -877,8 +877,12 @@ mod tests {
     #[test]
     fn module_paths_name_tests_exactly() {
         let (_d, idx) = index(&[
-            ("main.rs", "mod common;\nmod exclusive;\nmod other;\n"),
+            (
+                "main.rs",
+                "mod common;\nmod exclusive;\nmod other;\n#[path = \"elsewhere/odd.rs\"]\nmod renamed;\n",
+            ),
             ("other.rs", "struct F;\nimpl F { fn open(&self) {} }\n"),
+            ("elsewhere/odd.rs", "#[test]\nfn t() {}\n"),
             (
                 "exclusive.rs",
                 "use crate::common::World;\n#[test]\nfn a_cut() {\n    common::until();\n    helper();\n    w.afk();\n    f.open();\n}\nfn helper() {}\nmod inner { #[test] fn a_cut() {} }\n",
@@ -905,6 +909,15 @@ mod tests {
             })
             .unwrap();
         assert_eq!(g.module, vec!["exclusive", "inner"]);
+        // `#[path]` names the module's file, in place of `renamed.rs`.
+        let r = idx.locate(&TestId {
+            binary_id: "x".into(),
+            name: "renamed::t".into(),
+        });
+        assert!(
+            r.is_some_and(|(p, line, _)| p.ends_with("elsewhere/odd.rs") && line == 2),
+            "{r:?}"
+        );
         // `common::until` resolves into common/mod.rs; `helper` to this
         // module's own, not common's; `w.afk()` to the impl of a module
         // this file uses; `f.open()` to nothing: other.rs is not used here.
