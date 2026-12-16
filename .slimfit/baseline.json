@@ -127,6 +127,14 @@
       "commits_90d": 7,
       "commits_total": 7,
       "reason": "deep enough: resolve, why and time hide profiling, process counting, the static scan and load-checked timing behind a test name; time_pair, median and fixed_wait are shared by coverage, ledger and survey, so one home each"
+    },
+    {
+      "suite": "rust",
+      "file": "src/source.rs",
+      "prod_lines": 736,
+      "commits_90d": 7,
+      "commits_total": 7,
+      "reason": "deep already: the syn-read module tree, its call resolution by Rust's module rules and the waits found in a body sit behind Index (of_binary, with_workspace_libs, locate, test_fn, body_tokens), scan and test_code_lines; callers (probe, record, coverage) never see syn; its churn is new kinds of waits and module rules behind that same interface"
     }
   ],
   "kept_spans": [
