@@ -183,15 +183,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_job_is_silent_from_two_minutes_without_a_log_line() {
-        assert_eq!(job_state(None, Some(119)), "running");
-        assert_eq!(
-            job_state(None, Some(120)),
-            "silent for 2+ minutes (killed?)"
-        );
-    }
-
-    #[test]
     fn a_job_without_a_result_is_running_ended_or_silent() {
         let dir = tempfile::tempdir().unwrap();
         let store = Store {
@@ -237,6 +228,13 @@ mod tests {
                     Value::Null
                 ),
             ]
+        );
+        // Silent from two minutes without a log line, not before.
+        assert_eq!(job_state(None, Some(119)), "running", "at 119s");
+        assert_eq!(
+            job_state(None, Some(120)),
+            "silent for 2+ minutes (killed?)",
+            "at 120s"
         );
     }
 }
