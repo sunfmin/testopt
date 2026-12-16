@@ -143,6 +143,14 @@
       "commits_90d": 5,
       "commits_total": 5,
       "reason": "deep already: the tool config file, the profile it inherits, JUnit and progress parsing and thread resolution sit behind start/run/list/threads and the TestId, TestTime, Spec and Progress they speak; no caller builds a nextest command line; its churn is new behaviour behind those"
+    },
+    {
+      "suite": "rust",
+      "file": "src/procs.rs",
+      "prod_lines": 411,
+      "commits_90d": 5,
+      "commits_total": 5,
+      "reason": "deep already: per-platform process listing, argv and CPU reads behind Sampler (start, finish) and three summaries of what it saw (busy_seconds, peak_concurrency, group_by); about half its lines are the macOS and Linux readers of one interface, so splitting it would only spread one concept"
     }
   ],
   "kept_spans": [
