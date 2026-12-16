@@ -209,4 +209,40 @@ mod tests {
             ]
         );
     }
+
+    #[test]
+    fn the_latest_run_s_long_test_names_keep_their_last_89_chars_after_an_ellipsis() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store {
+            dir: dir.path().to_path_buf(),
+        };
+        let long = format!("head{}", "y".repeat(100));
+        let test = |name: &str, seconds: f64| serde_json::json!({"binary_id": "b", "name": name, "seconds": seconds, "status": "pass"});
+        let run = serde_json::json!({
+            "id": "r1", "started": "", "ended": "", "commit": null, "dirty": false,
+            "host": "h", "cores": 1, "load_start": 0.0, "load_end": 0.0, "threads": 1,
+            "profile": "default", "selection": "all", "wall_s": 1.0, "success": true,
+            "nextest_summary": null,
+            "tests": [test(&long, 2.0), test("short", 1.0)]
+        });
+        store.append("runs.jsonl", &run).unwrap();
+        let ws = Workspace {
+            root: dir.path().to_path_buf(),
+            target_dir: dir.path().join("target"),
+            id: "ws".into(),
+            packages: vec![],
+        };
+        let f = frame(&ws, &store);
+        let names: Vec<&str> = f
+            .lines()
+            .skip_while(|l| !l.starts_with("latest run "))
+            .skip(2)
+            .take_while(|l| !l.is_empty())
+            .map(|l| l.rsplit("  ").next().unwrap())
+            .collect();
+        // "b " + 104 chars is 106: cut to its last 89 after an ellipsis.
+        let full = format!("b {long}");
+        let cut = format!("…{}", &full[full.len() - 89..]);
+        assert_eq!(names, vec![cut.as_str(), "b short"]);
+    }
 }
