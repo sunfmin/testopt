@@ -74,6 +74,15 @@
       "seconds": 5.622,
       "suite_seconds": 45.842,
       "reason": "its time is a real session against the fixture: record, rank, survey (why of the two slowest tests, one sleeping 1.5 s, one spawning six processes) and why; the next steps it checks come from those real results"
+    },
+    {
+      "suite": "rust",
+      "test": "testopt::cli::check_maps_lines_moved_by_an_edit_above_them",
+      "kind": "slow-test",
+      "hash": "fad6b8c3ef1261ac",
+      "seconds": 2.699,
+      "suite_seconds": 40.466,
+      "reason": "its time is a real testopt check on the fixture: the base tree and the edited working tree each built under coverage and their tests run; lines moved by an edit are mapped only between two real llvm-cov profiles"
     }
   ],
   "kept_files": [
