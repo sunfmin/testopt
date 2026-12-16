@@ -83,6 +83,15 @@
       "seconds": 2.699,
       "suite_seconds": 40.466,
       "reason": "its time is a real testopt check on the fixture: the base tree and the edited working tree each built under coverage and their tests run; lines moved by an edit are mapped only between two real llvm-cov profiles"
+    },
+    {
+      "suite": "rust",
+      "test": "testopt::cli::time_gives_median_and_spread_and_flags_a_loaded_host",
+      "kind": "slow-test",
+      "hash": "37179de7068f3f24",
+      "seconds": 2.465,
+      "suite_seconds": 40.466,
+      "reason": "its time is real testopt time runs on the fixture: it builds the fixture and times its sleeping test alone, three times and once more, reading the host's load around each; median, spread and the loaded-host flag come only from real timed processes"
     }
   ],
   "kept_files": [
