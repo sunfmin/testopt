@@ -92,6 +92,15 @@
       "seconds": 2.465,
       "suite_seconds": 40.466,
       "reason": "its time is real testopt time runs on the fixture: it builds the fixture and times its sleeping test alone, three times and once more, reading the host's load around each; median, spread and the loaded-host flag come only from real timed processes"
+    },
+    {
+      "suite": "rust",
+      "test": "testopt::cli::covers_finds_a_test_whose_lines_another_covers",
+      "kind": "slow-test",
+      "hash": "5b9661748805e7d5",
+      "seconds": 2.419,
+      "suite_seconds": 40.466,
+      "reason": "its time is two real testopt covers runs on the fixture: one coverage build (it checks the build layout left in target/testopt-cov) and the tests run under llvm-cov, the second comparing against the first's cached profiles; which lines another test covers is only seen in real profiles"
     }
   ],
   "kept_files": [
