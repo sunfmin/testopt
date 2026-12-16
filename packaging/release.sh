@@ -17,10 +17,22 @@
 #                               v<version>, which the formula downloads from
 #   release.sh tap              dist/testopt.rb to the tap, as Formula/testopt.rb
 #   release.sh publish          release, then tap
-#   release.sh cut <tag>        what factorium's cut runs (factorium.toml):
-#                               <tag>'s version committed to Cargo.toml, the
-#                               tag pushed, which runs the release workflow;
-#                               waits for that run, then checks the tap has it
+#   release.sh prepare <tag>    factorium's cut's step (factorium.toml): what
+#                               a release would refuse, refused; <tag>'s
+#                               version committed to Cargo.toml. Asks nothing
+#                               of GitHub
+#   release.sh push <tag>       factorium's cut's wait: the tag pushed at HEAD,
+#                               which runs the release workflow; waits for that
+#                               run, then checks the tap has the version
+#   release.sh cut <tag>        prepare, then push
+#
+# A release run GitHub never gave a runner (it fails it about 900s on: "The job
+# was not acquired by Runner") is run again while RELEASE_WAIT_LIMIT (2400s from
+# push's start) lasts; one that failed for another reason is not. A push that
+# fails takes its tag back from origin, cancelling a run still going, so the
+# version is cut again; unless the release v<version> or the tap's formula of it
+# is published already: then the tag stays, and it says so. On TERM (factorium
+# ends the wait, KILL 2s later) a run going on is left with its tag.
 #
 # The formula's desc is Cargo.toml's description, its one home. A release
 # refuses one that is empty, over 80 characters (Homebrew's cap), starts with
@@ -170,6 +182,174 @@ end
 FORMULA
 }
 
+# prepare: what the release workflow would refuse, refused, and $tag's version
+# committed, so the tag's commit builds at it. Nothing of GitHub's.
+prepare() {
+    dist=$(mktemp -d)
+    DIST=$dist "$0" dry >/dev/null
+    rm -rf "$dist"
+    want=${tag#v}
+    sed -i.bak "1,/^version = /s/^version = .*/version = \"$want\"/" Cargo.toml && rm Cargo.toml.bak
+    cargo update -w --offline --quiet
+    if ! git diff --quiet -- Cargo.toml Cargo.lock; then
+        git commit --quiet -m "$NAME $want" -- Cargo.toml Cargo.lock
+    fi
+    "$0" check "$tag"
+}
+
+# tag_run: the id of the newest release run on $tag, or nothing.
+tag_run() {
+    gh run list -R "$REPO" --workflow release.yml --branch "$tag" --event push --limit 1 \
+        --json databaseId --jq '.[0].databaseId // empty'
+}
+
+# run_jobs: the jobs of $run's latest attempt, a line each: its id, its
+# runner's id (0: GitHub gave it none) and how many steps it ran.
+run_jobs() {
+    gh api "repos/$REPO/actions/runs/$run/jobs" \
+        --jq '.jobs[] | "\(.id) \(.runner_id // 0) \(.steps | length)"' || true
+}
+
+# annotations <jobs>: what GitHub says of each job: the only reason there is
+# for one that never ran, which has no log.
+annotations() {
+    echo "$1" | while read -r job _; do
+        [ -z "$job" ] || gh api "repos/$REPO/check-runs/$job/annotations" \
+            --jq '.[] | "release: " + .annotation_level + ": " + .message' </dev/null || true
+    done
+}
+
+# never_started <jobs>: there are jobs, and none had a runner or ran a step.
+never_started() {
+    [ -n "$1" ] && ! echo "$1" | grep -qv ' 0 0$'
+}
+
+in_time() {
+    [ $(($(date +%s) - started)) -lt "$limit" ]
+}
+
+# released: the release v<version> or the tap's formula of it is published, so
+# its tag is not to be taken back.
+released() {
+    [ "$(gh release view "$tag" -R "$REPO" --json isDraft --jq .isDraft 2>/dev/null)" = false ] ||
+        gh api "repos/$TAP/contents/Formula/$NAME.rb" --jq .content 2>/dev/null | base64 -d 2>/dev/null |
+        grep -qx "  version \"${tag#v}\""
+}
+
+# end_push, on push's exit: a red one cancels a run still going and takes back
+# the tag it pushed, unless the version is published.
+end_push() {
+    status=$?
+    trap '' TERM
+    [ "$status" -ne 0 ] && [ "$pushed" = yes ] || return 0
+    if released; then
+        echo "release: $NAME $tag is published (its release or the tap's formula): the cut keeps the tag $tag" >&2
+        return
+    fi
+    if [ -n "$run" ] && [ -z "$ended" ]; then
+        gh run cancel "$run" -R "$REPO" >/dev/null ||
+            echo "release: could not cancel run $run: gh run cancel $run -R $REPO" >&2
+    fi
+    if git push --quiet origin ":refs/tags/$tag"; then
+        echo "release: took back the tag $tag from origin, so the version is cut again" >&2
+    else
+        echo "release: could not take back origin's $tag: git push origin :refs/tags/$tag" >&2
+    fi
+}
+
+# stopped, on TERM: 2s are too short to cancel a run, so one that goes on, or
+# is green, is left with its tag, which factorium then waits for. With no run
+# found yet, the tag alone is taken back (end_push).
+stopped() {
+    trap '' TERM
+    if [ -n "$run" ] && [ "$ended" != red ]; then
+        trap - EXIT
+        echo "release: stopped: $NAME $tag is left to its run, with its tag: https://github.com/$REPO/actions/runs/$run" >&2
+    fi
+    exit 143
+}
+
+# push: the tag at HEAD, its release run waited for, and the tap checked.
+push() {
+    "$0" check "$tag"
+    started=$(date +%s)
+    # Room for two runs GitHub gives no runner (about 900s each, when it gives
+    # up) and a green one (about 180s on 2026-12-17).
+    limit=${RELEASE_WAIT_LIMIT:-2400}
+    pushed='' run='' ended='' lost=''
+    trap end_push EXIT
+    trap stopped TERM
+    before=$(tag_run) || before=
+    head=$(git rev-parse HEAD)
+    there=$(git ls-remote origin "refs/tags/$tag" "refs/tags/$tag^{}" | tail -n1 | cut -f1)
+    if [ -z "$there" ]; then
+        pushed=yes
+        git push --quiet origin "$head:refs/tags/$tag" || {
+            pushed=''
+            exit 1
+        }
+    elif [ "$there" != "$head" ]; then
+        echo "release: origin's $tag is on $there, not HEAD ($head): it is another cut's" >&2
+        exit 1
+    fi
+    while [ -z "$run" ]; do
+        found=$(tag_run) || found=
+        [ -n "$found" ] && [ "$found" != "$before" ] && run=$found && break
+        # A tag that was there already: its run is the newest.
+        [ -z "$pushed" ] && [ -n "$found" ] && run=$found && break
+        in_time || {
+            echo "release: no release run of $tag after ${limit}s: gh run list -R $REPO --workflow release.yml" >&2
+            exit 1
+        }
+        sleep "${RELEASE_POLL:-15}"
+    done
+    echo "release: waiting for https://github.com/$REPO/actions/runs/$run"
+    while :; do
+        state=$(gh run view "$run" -R "$REPO" --json status,conclusion --jq '.status + " " + .conclusion') ||
+            state=
+        case "$state" in
+        "completed success")
+            ended=green
+            break
+            ;;
+        completed*)
+            ran=$(run_jobs)
+            annotations "$ran" >&2
+            # Only a failure: one cancelled was stopped by someone.
+            if [ "$state" = "completed failure" ] && never_started "$ran"; then
+                lost="${lost:-; GitHub gave no runner to run} $run"
+                if in_time; then
+                    echo "release: run $run of $tag ended '$state', never given a runner: running it again" >&2
+                    gh run rerun "$run" -R "$REPO" >&2 || {
+                        ended=red
+                        echo "release: could not run $run again: gh run rerun $run -R $REPO" >&2
+                        exit 1
+                    }
+                    sleep "${RELEASE_POLL:-15}"
+                    continue
+                fi
+            fi
+            ended=red
+            echo "release: the release run $run of $tag ended '$state'$lost: gh run view $run -R $REPO --log-failed" >&2
+            gh run view "$run" -R "$REPO" --log-failed >&2 || true
+            exit 1
+            ;;
+        esac
+        in_time || {
+            echo "release: the release run $run of $tag is still '$state' after ${limit}s$lost: gh run view $run -R $REPO" >&2
+            exit 1
+        }
+        sleep "${RELEASE_POLL:-15}"
+    done
+    want=${tag#v}
+    tapped=$(gh api "repos/$TAP/contents/Formula/$NAME.rb" --jq .content | base64 -d) || tapped=
+    printf '%s\n' "$tapped" | grep -qx "  version \"$want\"" || {
+        echo "release: the release run $run is green, and the tap's Formula/$NAME.rb is not $want" >&2
+        exit 1
+    }
+    echo "release: $NAME $tag is published ($(($(date +%s) - started))s)"
+}
+
 case "${1:-}" in
 version)
     version
@@ -311,58 +491,23 @@ publish)
     "$0" release
     "$0" tap
     ;;
-cut)
-    tag=${2:?usage: release.sh cut <tag>}
+prepare | push | cut)
+    tag=${2:?usage: release.sh $1 <tag>}
     echo "$tag" | grep -Eqx 'v[0-9]+\.[0-9]+\.[0-9]+' || {
         echo "release: the tag \"$tag\" is not v<major>.<minor>.<patch>" >&2
         exit 1
     }
-    started=$(date +%s)
-    # Room for a release run (about 70s on 2026-11-16) and a queue for a runner.
-    limit=${RELEASE_WAIT_LIMIT:-1500}
-    # What the release workflow would refuse, refused before anything is pushed.
-    dist=$(mktemp -d)
-    trap 'rm -rf "$dist"' EXIT
-    DIST=$dist "$0" dry >/dev/null
-    # The version is committed, so the tag's commit builds at it.
-    want=${tag#v}
-    sed -i.bak "1,/^version = /s/^version = .*/version = \"$want\"/" Cargo.toml && rm Cargo.toml.bak
-    cargo update -w --offline --quiet
-    if ! git diff --quiet -- Cargo.toml Cargo.lock; then
-        git commit --quiet -m "$NAME $want" -- Cargo.toml Cargo.lock
-    fi
-    "$0" check "$tag"
-    # The tag runs the release workflow, which builds, releases and taps.
-    git push --quiet origin "HEAD:refs/tags/$tag"
-    run=
-    while :; do
-        state=$(gh run list -R "$REPO" --workflow release.yml --branch "$tag" --limit 1 \
-            --json databaseId,status,conclusion --jq '.[] | "\(.databaseId) \(.status) \(.conclusion)"') ||
-            state=
-        run=${state%% *}
-        case "$state" in
-        *" completed success") break ;;
-        *" completed "*)
-            echo "release: the release run $run of $tag ended '${state#* }': gh run view $run -R $REPO --log-failed" >&2
-            gh run view "$run" -R "$REPO" --log-failed >&2 || true
-            exit 1
-            ;;
-        esac
-        [ $(($(date +%s) - started)) -lt "$limit" ] || {
-            echo "release: the release run of $tag is not done after ${limit}s (${state:-not started}): gh run list -R $REPO --workflow release.yml" >&2
-            exit 1
-        }
-        sleep "${RELEASE_POLL:-15}"
-    done
-    tapped=$(gh api "repos/$TAP/contents/Formula/$NAME.rb" --jq .content | base64 -d) || tapped=
-    printf '%s\n' "$tapped" | grep -qx "  version \"$want\"" || {
-        echo "release: the release run $run is green, and the tap's Formula/$NAME.rb is not $want" >&2
-        exit 1
-    }
-    echo "release: $NAME $tag is published ($(($(date +%s) - started))s)"
+    case "$1" in
+    prepare) prepare ;;
+    push) push ;;
+    cut)
+        prepare
+        push
+        ;;
+    esac
     ;;
 *)
-    sed -n '2,39p' "$0" >&2
+    sed -n '2,49p' "$0" >&2
     exit 2
     ;;
 esac
