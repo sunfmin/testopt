@@ -1,0 +1,12 @@
+{
+  "tree": "ed2e2ab100b992a66b433121bc7c1afe13749a8b+d1fba762150c532c",
+  "picker": "codex:01a28083-f67c-7f23-a2f7-454ef49c8ace:default",
+  "author": "claude-code:9fcfb6b0-0e2b-524a-8c0e-7c9a6c199d0e:opus",
+  "none": "The merged status test retains the 119s and 120s assertions that catch every listed job_state mutation, and the resolve replacement requires a Default implementation for TestId.",
+  "removed_tests": {
+    "rust": [
+      "src/status.rs:186: a_job_is_silent_from_two_minutes_without_a_log_line"
+    ]
+  },
+  "added_lines": 10
+}
