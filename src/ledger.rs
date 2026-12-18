@@ -7,6 +7,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::collections::HashSet;
 
+use crate::LedgerAdd;
 use crate::host::now_rfc3339;
 use crate::record::{Run, round};
 use crate::store::Store;
@@ -31,23 +32,67 @@ pub struct Entry {
 }
 
 impl Entry {
-    pub fn saved_s(&self) -> Option<f64> {
+    fn saved_s(&self) -> Option<f64> {
         Some(self.before_s? - self.after_s?)
     }
 }
 
-pub struct Add {
-    pub test: String,
-    pub kind: String,
-    pub status: String,
-    pub change: String,
-    pub before_s: Option<f64>,
-    pub after_s: Option<f64>,
-    pub threads: Option<usize>,
-    pub reason: String,
+/// Add from a check job, stored times or the caller's numbers. The ledger
+/// resolves the test and its kind, keeps load warnings alongside the reason,
+/// and returns the new entries with updated totals and the next candidates.
+pub fn add(ws: &Workspace, store: &Store, args: LedgerAdd) -> Result<Value> {
+    let mut result = if let Some(job) = &args.from_check {
+        add_from_check(ws, store, job, &args)?
+    } else {
+        let query = args
+            .test
+            .ok_or_else(|| anyhow::anyhow!("--test is needed (or --from-check)"))?;
+        let test = crate::probe::resolve(ws, store, &query)?.to_string();
+        let (mut before_s, mut after_s, mut reason) = (args.before, args.after, args.reason);
+        if args.from_times {
+            let (before, after, note) = from_times(store, &test)?;
+            before_s = before_s.or(Some(before));
+            after_s = after_s.or(Some(after));
+            reason = match (reason, note) {
+                (Some(r), Some(n)) => Some(format!("{r}; {n}")),
+                (r, n) => r.or(n),
+            };
+        }
+        let reason = reason.ok_or_else(|| anyhow::anyhow!("--reason is needed"))?;
+        let kind = kind_for(store, &test, args.kind.as_deref(), &args.change)?;
+        append(
+            ws,
+            store,
+            NewEntry {
+                test,
+                kind,
+                status: args.status,
+                change: args.change,
+                before_s,
+                after_s,
+                threads: args.threads,
+                reason,
+            },
+        )?
+    };
+    let mut shown = show(store, 3)?;
+    result["totals"] = shown["totals"].take();
+    result["candidates"] = shown["candidates"].take();
+    Ok(result)
 }
 
-pub fn add(ws: &Workspace, store: &Store, a: Add) -> Result<Value> {
+struct NewEntry {
+    test: String,
+    kind: String,
+    status: String,
+    change: String,
+    before_s: Option<f64>,
+    after_s: Option<f64>,
+    threads: Option<usize>,
+    reason: String,
+}
+
+fn append(ws: &Workspace, store: &Store, a: NewEntry) -> Result<Value> {
     if !["tried", "kept", "rejected"].contains(&a.status.as_str()) {
         bail!("--status is tried, kept or rejected, not {}", a.status);
     }
@@ -138,15 +183,7 @@ pub fn show(store: &Store, next: usize) -> Result<Value> {
 /// One entry per test a `check` job touched: its numbers are the check's
 /// timings (base median before; working-tree median after, 0 for a deleted
 /// test), its reason the check's verdict. `job` is a job id or `latest`.
-pub fn add_from_check(
-    ws: &Workspace,
-    store: &Store,
-    job: &str,
-    kind: Option<&str>,
-    status: &str,
-    change: &str,
-    note: Option<&str>,
-) -> Result<Value> {
+fn add_from_check(ws: &Workspace, store: &Store, job: &str, args: &LedgerAdd) -> Result<Value> {
     let dir = if job == "latest" {
         let mut checks: Vec<std::path::PathBuf> = std::fs::read_dir(store.jobs_dir())?
             .flatten()
@@ -198,8 +235,9 @@ pub fn add_from_check(
     let mut added = vec![];
     for t in r["tests"]["timing"].as_array().into_iter().flatten() {
         let median = |side: &str| t[side]["median_s"].as_f64();
-        let after = match t["change"].as_str() {
-            Some("deleted") => Some(0.0),
+        let change = t["change"].as_str().unwrap_or_default();
+        let after = match change {
+            "deleted" => Some(0.0),
             _ => median("head"),
         };
         let unreliable = [&t["base"], &t["head"]]
@@ -210,22 +248,22 @@ pub fn add_from_check(
         } else {
             verdict.clone()
         };
-        if let Some(n) = note {
+        if let Some(n) = &args.reason {
             reason = format!("{n}; {reason}");
         }
         let test = t["test"].as_str().unwrap_or_default().to_string();
-        let kind = kind_for(store, &test, kind, t["change"].as_str().unwrap_or_default())?;
-        added.push(add(
+        let kind = kind_for(store, &test, args.kind.as_deref(), change)?;
+        added.push(append(
             ws,
             store,
-            Add {
+            NewEntry {
                 test,
                 kind,
-                status: status.to_string(),
-                change: if change.is_empty() {
-                    t["change"].as_str().unwrap_or_default().to_string()
-                } else {
+                status: args.status.clone(),
+                change: if args.change.is_empty() {
                     change.to_string()
+                } else {
+                    args.change.clone()
                 },
                 before_s: median("base"),
                 after_s: after,
@@ -242,7 +280,7 @@ pub fn add_from_check(
 
 /// Before and after from the newest two `time` records of `test`: the
 /// older is before, the newer after; a note when either was flagged.
-pub fn from_times(store: &Store, test: &str) -> Result<(f64, f64, Option<String>)> {
+fn from_times(store: &Store, test: &str) -> Result<(f64, f64, Option<String>)> {
     let times: Vec<crate::probe::Timing> = store.read("times.jsonl")?;
     let mine: Vec<&crate::probe::Timing> = times.iter().filter(|t| t.test == test).collect();
     let [.., before, after] = mine.as_slice() else {
@@ -262,7 +300,7 @@ pub fn from_times(store: &Store, test: &str) -> Result<(f64, f64, Option<String>
 
 /// The kind of an entry: the one given; else what `survey` found the test
 /// to be; else `redundant` for a test the change deletes.
-pub fn kind_for(store: &Store, test: &str, given: Option<&str>, change: &str) -> Result<String> {
+fn kind_for(store: &Store, test: &str, given: Option<&str>, change: &str) -> Result<String> {
     if let Some(k) = given {
         return Ok(k.to_string());
     }
