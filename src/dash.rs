@@ -3,22 +3,21 @@
 
 use anyhow::Result;
 use std::fmt::Write as _;
+use std::path::Path;
 use std::time::Duration;
 
 use crate::host::Load;
 use crate::ledger::{Entry, totals};
-use crate::nextest::Progress;
 use crate::record::Run;
 use crate::store::Store;
-use crate::workspace::Workspace;
 
-pub fn frame(ws: &Workspace, store: &Store) -> String {
+fn frame(root: &Path, store: &Store) -> String {
     let mut s = String::new();
     let load = Load::now();
     let _ = writeln!(
         s,
         "testopt dash — {}   {}   load {:.1} / {} cores",
-        ws.root.display(),
+        root.display(),
         jiff::Zoned::now().strftime("%H:%M:%S"),
         load.load1,
         load.cores
@@ -30,13 +29,11 @@ pub fn frame(ws: &Workspace, store: &Store) -> String {
                 .file_name()
                 .map(|n| n.to_string_lossy().into_owned())
                 .unwrap_or_default();
-            let p: Option<Progress> = std::fs::read(dir.join("progress.json"))
-                .ok()
-                .and_then(|b| serde_json::from_slice(&b).ok());
+            let progress = crate::jobs::progress(&dir);
             let done = dir.join("result.json").exists();
             let state = if done { "finished" } else { "running" };
             let _ = writeln!(s, "job {id}: {state}");
-            if let Some(p) = p {
+            if let Some(p) = progress {
                 let pct = if p.total > 0 {
                     100.0 * p.done as f64 / p.total as f64
                 } else {
@@ -44,14 +41,11 @@ pub fn frame(ws: &Workspace, store: &Store) -> String {
                 };
                 let width = 40;
                 let filled = (pct / 100.0 * width as f64).round() as usize;
-                let eta = if p.done > 0 && p.total > p.done && !done {
-                    format!(
-                        "  ~{:.0}s left",
-                        p.elapsed_s / p.done as f64 * (p.total - p.done) as f64
-                    )
-                } else {
-                    String::new()
-                };
+                let eta = p
+                    .eta_s()
+                    .filter(|_| !done)
+                    .map(|e| format!("  ~{e:.0}s left"))
+                    .unwrap_or_default();
                 let _ = writeln!(
                     s,
                     "  [{}{}] {}/{} tests, {} failed, {:.0}s{eta}",
@@ -157,9 +151,9 @@ pub fn frame(ws: &Workspace, store: &Store) -> String {
     s
 }
 
-pub fn run(ws: &Workspace, store: &Store, once: bool, interval: Duration) -> Result<()> {
+pub fn run(root: &Path, store: &Store, once: bool, interval: Duration) -> Result<()> {
     loop {
-        let f = frame(ws, store);
+        let f = frame(root, store);
         if once {
             print!("{f}");
             return Ok(());
@@ -175,6 +169,35 @@ pub fn run(ws: &Workspace, store: &Store, once: bool, interval: Duration) -> Res
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::nextest::Progress;
+
+    #[test]
+    fn a_result_hides_the_eta_even_with_partial_progress() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let store = Store {
+            dir: dir.path().into(),
+        };
+        let job = crate::jobs::Job::open(&store, "partial")?;
+        crate::store::write_json(
+            &job.progress_path(),
+            &Progress {
+                done: 2,
+                total: 5,
+                elapsed_s: 8.0,
+                ..Default::default()
+            },
+        )?;
+        let running = frame(dir.path(), &store);
+        assert!(
+            running.contains("2/5 tests, 0 failed, 8s  ~12s left"),
+            "{running}"
+        );
+        job.finish(&Ok(serde_json::Value::Null))?;
+        let finished = frame(dir.path(), &store);
+        assert!(finished.contains("job partial: finished"), "{finished}");
+        assert!(finished.contains("2/5 tests, 0 failed, 8s\n"), "{finished}");
+        Ok(())
+    }
 
     #[test]
     fn a_job_without_progress_shows_its_log_s_last_three_lines_cut_to_width() {
@@ -186,13 +209,7 @@ mod tests {
         std::fs::create_dir_all(&job).unwrap();
         let long = "x".repeat(120);
         std::fs::write(job.join("log"), format!("one\ntwo\nthree\nfour\n{long}\n")).unwrap();
-        let ws = Workspace {
-            root: dir.path().to_path_buf(),
-            target_dir: dir.path().join("target"),
-            id: "ws".into(),
-            packages: vec![],
-        };
-        let f = frame(&ws, &store);
+        let f = frame(dir.path(), &store);
         let job_part: Vec<&str> = f
             .lines()
             .skip_while(|l| !l.starts_with("job "))
@@ -226,13 +243,7 @@ mod tests {
             "tests": [test(&long, 2.0), test("short", 1.0)]
         });
         store.append("runs.jsonl", &run).unwrap();
-        let ws = Workspace {
-            root: dir.path().to_path_buf(),
-            target_dir: dir.path().join("target"),
-            id: "ws".into(),
-            packages: vec![],
-        };
-        let f = frame(&ws, &store);
+        let f = frame(dir.path(), &store);
         let names: Vec<&str> = f
             .lines()
             .skip_while(|l| !l.starts_with("latest run "))

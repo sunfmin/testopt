@@ -13,6 +13,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::{Duration, Instant};
 
+use crate::nextest::Progress;
 use crate::store::{Store, write_json};
 
 pub struct Job {
@@ -70,15 +71,45 @@ impl Job {
     }
 }
 
-/// The newest job directory, by name (ids start with a timestamp).
-pub fn latest(store: &Store) -> Option<PathBuf> {
-    let mut dirs: Vec<PathBuf> = std::fs::read_dir(store.jobs_dir())
-        .ok()?
+/// Job ids start with a timestamp. Filter before choosing the newest.
+fn newest(store: &Store, eligible: impl Fn(&Path) -> bool) -> std::io::Result<Option<PathBuf>> {
+    Ok(std::fs::read_dir(store.jobs_dir())?
         .flatten()
         .map(|e| e.path())
-        .collect();
-    dirs.sort();
-    dirs.pop()
+        .filter(|p| eligible(p))
+        .max())
+}
+
+/// A named check or the newest check, even when another command ran since.
+/// A completed check can still report lost coverage.
+pub fn check_result(store: &Store, job: &str) -> Result<(PathBuf, Value)> {
+    let dir = if job == "latest" {
+        newest(store, |p| {
+            p.file_name()
+                .is_some_and(|n| n.to_string_lossy().contains("-check-"))
+        })?
+        .ok_or_else(|| anyhow::anyhow!("no check job yet"))?
+    } else {
+        store.jobs_dir().join(job)
+    };
+    let mut result: Value = serde_json::from_slice(&std::fs::read(dir.join("result.json"))?)?;
+    if result["ok"] != true {
+        bail!(
+            "check job {} did not finish: {}",
+            dir.display(),
+            result["error"]
+        );
+    }
+    Ok((dir, result["result"].take()))
+}
+
+pub fn latest(store: &Store) -> Option<PathBuf> {
+    newest(store, |_| true).ok()?
+}
+
+/// The newest job without a result.
+pub fn unfinished(store: &Store) -> Option<PathBuf> {
+    newest(store, |d| !d.join("result.json").exists()).ok()?
 }
 
 fn shell_quote(s: &str) -> String {
@@ -257,43 +288,38 @@ pub fn wait(job_dir: &Path, timeout: Duration) -> Result<Value> {
                 timeout.as_secs()
             );
         }
-        if last_say.elapsed() > Duration::from_secs(30) {
-            if let Some(line) = std::fs::read(job_dir.join("progress.json"))
-                .ok()
-                .and_then(|b| serde_json::from_slice::<crate::nextest::Progress>(&b).ok())
-                .map(|p| progress_line(&p))
-            {
-                eprintln!("[testopt] waiting: {line}");
-            }
-            last_say = Instant::now();
+        if let Some(line) = waiting_line(job_dir, &mut last_say, Instant::now()) {
+            eprintln!("[testopt] waiting: {line}");
         }
         std::thread::sleep(Duration::from_millis(500));
     }
 }
 
-/// The newest job without a result.
-pub fn unfinished(store: &Store) -> Option<PathBuf> {
-    let mut dirs: Vec<PathBuf> = std::fs::read_dir(store.jobs_dir())
-        .ok()?
-        .flatten()
-        .map(|e| e.path())
-        .filter(|d| !d.join("result.json").exists())
-        .collect();
-    dirs.sort();
-    dirs.pop()
+/// Poll the result frequently, but read and report progress at most every 30s.
+fn waiting_line(job_dir: &Path, last_say: &mut Instant, now: Instant) -> Option<String> {
+    if now.duration_since(*last_say) <= Duration::from_secs(30) {
+        return None;
+    }
+    *last_say = now;
+    progress(job_dir).as_ref().map(progress_line)
+}
+
+/// A job may have a log before nextest reports progress.
+pub fn progress(job_dir: &Path) -> Option<Progress> {
+    serde_json::from_slice(&std::fs::read(job_dir.join("progress.json")).ok()?).ok()
 }
 
 /// One line of a job's progress: `538/993, 0 failed, 209s, ~176s left — last: …`.
-pub fn progress_line(p: &crate::nextest::Progress) -> String {
-    let eta = (p.done > 0 && p.done < p.total)
-        .then(|| p.elapsed_s / p.done as f64 * (p.total - p.done) as f64);
+fn progress_line(p: &Progress) -> String {
     format!(
         "{}/{}, {} failed, {:.0}s{} — last: {}",
         p.done,
         p.total,
         p.failed,
         p.elapsed_s,
-        eta.map(|e| format!(", ~{e:.0}s left")).unwrap_or_default(),
+        p.eta_s()
+            .map(|e| format!(", ~{e:.0}s left"))
+            .unwrap_or_default(),
         p.last
     )
 }
@@ -334,8 +360,68 @@ mod tests {
     use super::*;
 
     #[test]
+    fn the_latest_job_check_and_unfinished_job_can_all_differ() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let store = Store {
+            dir: dir.path().into(),
+        };
+        Job::open(&store, "20261201-115959-survey-1")?;
+        let newest = Job::open(&store, "20261201-120003-record-1")?;
+        newest.finish(&Ok(Value::Null))?;
+        let check = Job::open(&store, "20261201-120002-check-1")?;
+        check.finish(&Ok(serde_json::json!({"pass": false})))?;
+        let ended = Job::open(&store, "20261201-120001-time-1")?;
+        std::fs::write(ended.dir.join("exit"), "2")?;
+        let old = Job::open(&store, "20261201-120000-check-1")?;
+        old.finish(&Ok(serde_json::json!({"pass": true})))?;
+
+        assert_eq!(latest(&store), Some(newest.dir));
+        assert_eq!(unfinished(&store), Some(ended.dir));
+        assert_eq!(
+            check_result(&store, "latest")?,
+            (check.dir, serde_json::json!({"pass": false}))
+        );
+        assert_eq!(
+            check_result(&store, &old.id)?,
+            (old.dir, serde_json::json!({"pass": true}))
+        );
+        let failed = Job::open(&store, "20261201-120004-check-1")?;
+        failed.finish(&Err(anyhow::anyhow!("build failed")))?;
+        let err = check_result(&store, "latest").unwrap_err().to_string();
+        assert!(
+            err.contains("did not finish") && err.contains("build failed"),
+            "{err}"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn waiting_reports_progress_only_after_another_thirty_seconds() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let store = Store {
+            dir: dir.path().into(),
+        };
+        let job = Job::open(&store, "running")?;
+        write_json(
+            &job.progress_path(),
+            &Progress {
+                total: 20,
+                ..Default::default()
+            },
+        )?;
+        let start = Instant::now();
+        let mut last = start;
+        let mut at = |s| waiting_line(&job.dir, &mut last, start + Duration::from_secs(s));
+        assert_eq!(at(30), None);
+        assert_eq!(at(31).as_deref(), Some("0/20, 0 failed, 0s — last: "));
+        assert_eq!(at(32), None);
+        assert!(at(62).is_some());
+        Ok(())
+    }
+
+    #[test]
     fn progress_is_one_line_with_an_eta() {
-        let p = crate::nextest::Progress {
+        let p = Progress {
             done: 538,
             total: 993,
             failed: 0,
@@ -347,11 +433,17 @@ mod tests {
             progress_line(&p),
             "538/993, 0 failed, 209s, ~177s left — last: PASS lander::a_landing"
         );
-        let start = crate::nextest::Progress {
+        let start = Progress {
             total: 20,
             ..Default::default()
         };
         assert_eq!(progress_line(&start), "0/20, 0 failed, 0s — last: ");
+        let end = Progress {
+            done: 20,
+            elapsed_s: 30.0,
+            ..start
+        };
+        assert_eq!(progress_line(&end), "20/20, 0 failed, 30s — last: ");
     }
 
     #[test]

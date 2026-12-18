@@ -42,6 +42,20 @@ fn git(root: &Path, args: &[&str]) {
     );
 }
 
+/// The fixture builds in its own target and runs its own nextest suite.
+/// Slimfit's cargo-nextest shim selects tests in testopt, not in the fixture.
+fn fixture_command(program: &str) -> Command {
+    let mut cmd = Command::new(program);
+    cmd.env_remove("CARGO_TARGET_DIR");
+    if let Some(out) = std::env::var_os("SLIMFIT_OUT") {
+        let shim = PathBuf::from(out).join("shim");
+        let path = std::env::var_os("PATH").unwrap_or_default();
+        let dirs = std::env::split_paths(&path).filter(|p| p != &shim);
+        cmd.env("PATH", std::env::join_paths(dirs).unwrap());
+    }
+    cmd
+}
+
 impl Fixture {
     /// A copy of the fixture in its own git repository, with its own store.
     fn new() -> Fixture {
@@ -63,7 +77,7 @@ impl Fixture {
     }
 
     fn run(&self, args: &[&str]) -> (Value, i32) {
-        let out = Command::new(env!("CARGO_BIN_EXE_testopt"))
+        let out = fixture_command(env!("CARGO_BIN_EXE_testopt"))
             .args(["-C", self.root.to_str().unwrap()])
             .args(args)
             .env("TESTOPT_HOME", &self.home)
@@ -452,7 +466,7 @@ fn ledger_keeps_entries_and_names_the_next_candidates() {
     );
     assert_eq!(next.len(), 5);
 
-    let out = Command::new(env!("CARGO_BIN_EXE_testopt"))
+    let out = fixture_command(env!("CARGO_BIN_EXE_testopt"))
         .args(["-C", fx.root.to_str().unwrap(), "dash", "--once"])
         .env("TESTOPT_HOME", &fx.home)
         .output()
@@ -510,7 +524,7 @@ fn refuses_to_use_or_kill_the_tmux_session_it_runs_inside() {
         .unwrap();
     let sock = dir.path().join("s");
     let tmux = |args: &[&str]| {
-        Command::new("tmux")
+        fixture_command("tmux")
             .arg("-S")
             .arg(&sock)
             .args(args)

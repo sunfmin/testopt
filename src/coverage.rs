@@ -876,6 +876,27 @@ fn union(all: &HashMap<TestId, Covered>) -> Lines {
     u
 }
 
+/// A test present on only one tree, with its timing if the run succeeded.
+enum SingleTiming {
+    Added(Option<Value>),
+    Deleted(Option<Value>),
+}
+use SingleTiming::{Added, Deleted};
+
+impl SingleTiming {
+    fn report(self, id: &TestId) -> Value {
+        let (change, base, head, sign) = match self {
+            Added(t) => ("added", None, t, 1.0),
+            Deleted(t) => ("deleted", t, None, -1.0),
+        };
+        let delta = base
+            .as_ref()
+            .or(head.as_ref())
+            .map(|t| round(sign * t["median_s"].as_f64().unwrap_or(0.0)));
+        json!({"test": id.to_string(), "change": change, "base": base, "head": head, "delta_s": delta})
+    }
+}
+
 pub struct CheckOpts<'a> {
     pub base: &'a str,
     pub filter: Option<String>,
@@ -1055,19 +1076,11 @@ pub fn check(ws: &Workspace, store: &Store, o: &CheckOpts, note: &dyn Fn(&str)) 
     }
     for id in &deleted {
         note(&format!("check: timing deleted test {id} at base"));
-        let before = times_of(&base_ws, &plain_base_env, id);
-        let delta = before
-            .as_ref()
-            .map(|b| round(-b["median_s"].as_f64().unwrap_or(0.0)));
-        timed.push(json!({"test": id.to_string(), "change": "deleted", "base": before, "head": null, "delta_s": delta}));
+        timed.push(Deleted(times_of(&base_ws, &plain_base_env, id)).report(id));
     }
     for id in &added {
         note(&format!("check: timing new test {id}"));
-        let after = times_of(ws, &[], id);
-        let delta = after
-            .as_ref()
-            .map(|a| round(a["median_s"].as_f64().unwrap_or(0.0)));
-        timed.push(json!({"test": id.to_string(), "change": "added", "base": null, "head": after, "delta_s": delta}));
+        timed.push(Added(times_of(ws, &[], id)).report(id));
     }
     let total_delta: f64 = timed.iter().filter_map(|t| t["delta_s"].as_f64()).sum();
     let pass = lost.is_empty() && lost_arms.is_empty();
@@ -1263,6 +1276,30 @@ fn source_holds_tests(path: &Path) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_test_on_one_tree_counts_its_median_only_when_timed() {
+        let id = TestId {
+            binary_id: "pkg".into(),
+            name: "works".into(),
+        };
+        let timing = json!({"median_s": 1.2346, "runs": [1.2346]});
+        assert_eq!(
+            Added(Some(timing.clone())).report(&id),
+            json!({"test": "pkg works", "change": "added", "base": null,
+                   "head": timing, "delta_s": 1.235})
+        );
+        assert_eq!(
+            Deleted(Some(timing.clone())).report(&id),
+            json!({"test": "pkg works", "change": "deleted", "base": timing,
+                   "head": null, "delta_s": -1.235})
+        );
+        assert_eq!(
+            Added(None).report(&id),
+            json!({"test": "pkg works", "change": "added", "base": null,
+                   "head": null, "delta_s": null})
+        );
+    }
 
     #[test]
     fn maps_lines_across_a_diff() {

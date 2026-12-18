@@ -255,35 +255,38 @@ enum EnvCmd {
 
 #[derive(Subcommand)]
 enum LedgerCmd {
-    Add {
-        /// `<binary-id> <name>` of the test (or a name for the change).
-        #[arg(long)]
-        test: Option<String>,
-        /// fixed-wait | poll | process-heavy | redundant | setup | other.
-        /// Default: the kind `survey` found, or `redundant` for a deleted test.
-        #[arg(long)]
-        kind: Option<String>,
-        /// tried | kept | rejected
-        #[arg(long)]
-        status: String,
-        #[arg(long, default_value = "")]
-        change: String,
-        #[arg(long)]
-        before: Option<f64>,
-        #[arg(long)]
-        after: Option<f64>,
-        #[arg(long)]
-        threads: Option<usize>,
-        #[arg(long)]
-        reason: Option<String>,
-        /// One entry per test a check job touched, its numbers and verdict
-        /// from the job (a job id, or `latest`).
-        #[arg(long)]
-        from_check: Option<String>,
-        /// Before and after from the test's newest two `time` records.
-        #[arg(long)]
-        from_times: bool,
-    },
+    Add(LedgerAdd),
+}
+
+#[derive(clap::Args)]
+struct LedgerAdd {
+    /// `<binary-id> <name>` of the test (or a name for the change).
+    #[arg(long)]
+    test: Option<String>,
+    /// fixed-wait | poll | process-heavy | redundant | setup | other.
+    /// Default: the kind `survey` found, or `redundant` for a deleted test.
+    #[arg(long)]
+    kind: Option<String>,
+    /// tried | kept | rejected
+    #[arg(long)]
+    status: String,
+    #[arg(long, default_value = "")]
+    change: String,
+    #[arg(long)]
+    before: Option<f64>,
+    #[arg(long)]
+    after: Option<f64>,
+    #[arg(long)]
+    threads: Option<usize>,
+    #[arg(long)]
+    reason: Option<String>,
+    /// One entry per test a check job touched, its numbers and verdict
+    /// from the job (a job id, or `latest`).
+    #[arg(long)]
+    from_check: Option<String>,
+    /// Before and after from the test's newest two `time` records.
+    #[arg(long)]
+    from_times: bool,
 }
 
 impl Cmd {
@@ -516,68 +519,12 @@ fn run_cmd(cli: Cli, ws: Workspace, store: Store) -> Result<(Value, i32)> {
             Ok((v, code))
         }
         Cmd::Dash { once, interval } => {
-            dash::run(&ws, &store, once, Duration::from_secs(interval))?;
+            dash::run(&ws.root, &store, once, Duration::from_secs(interval))?;
             Ok((Value::Null, 0))
         }
         Cmd::Ledger { add, next } => match add {
             None => Ok((ledger::show(&store, next)?, 0)),
-            Some(LedgerCmd::Add {
-                test,
-                kind,
-                status,
-                change,
-                before,
-                after,
-                threads,
-                reason,
-                from_check,
-                from_times,
-            }) => {
-                let mut v = if let Some(job) = from_check {
-                    ledger::add_from_check(
-                        &ws,
-                        &store,
-                        &job,
-                        kind.as_deref(),
-                        &status,
-                        &change,
-                        reason.as_deref(),
-                    )?
-                } else {
-                    let test =
-                        test.ok_or_else(|| anyhow::anyhow!("--test is needed (or --from-check)"))?;
-                    // One name per test, as `record` and `check` write it.
-                    let test = probe::resolve(&ws, &store, &test)?.to_string();
-                    let (mut before, mut after, mut reason) = (before, after, reason);
-                    if from_times {
-                        let (b, a, note) = ledger::from_times(&store, &test)?;
-                        before = before.or(Some(b));
-                        after = after.or(Some(a));
-                        reason = match (reason, note) {
-                            (Some(r), Some(n)) => Some(format!("{r}; {n}")),
-                            (r, n) => r.or(n),
-                        };
-                    }
-                    let reason = reason.ok_or_else(|| anyhow::anyhow!("--reason is needed"))?;
-                    let kind = ledger::kind_for(&store, &test, kind.as_deref(), &change)?;
-                    let entry = ledger::Add {
-                        test,
-                        kind,
-                        status,
-                        change,
-                        before_s: before,
-                        after_s: after,
-                        threads,
-                        reason,
-                    };
-                    ledger::add(&ws, &store, entry)?
-                };
-                // Where the ledger stands now, and what to try next.
-                let shown = ledger::show(&store, 3)?;
-                v["totals"] = shown["totals"].clone();
-                v["candidates"] = shown["candidates"].clone();
-                Ok((v, 0))
-            }
+            Some(LedgerCmd::Add(args)) => Ok((ledger::add(&ws, &store, args)?, 0)),
         },
         Cmd::Env { change } => Ok((
             match change {

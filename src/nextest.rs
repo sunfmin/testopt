@@ -195,6 +195,14 @@ pub struct Progress {
     pub finished: bool,
 }
 
+impl Progress {
+    /// Seconds left at the rate so far, only while partway through the tests.
+    pub fn eta_s(&self) -> Option<f64> {
+        (self.done > 0 && self.done < self.total)
+            .then(|| self.elapsed_s / self.done as f64 * (self.total - self.done) as f64)
+    }
+}
+
 pub struct Running {
     child: Child,
     started: Instant,
@@ -530,6 +538,10 @@ pub fn list(ws: &Workspace, filter: Option<&str>, env: &[(String, String)]) -> R
     // The build's output is kept, and shown only when it fails: a target's
     // own warnings are not testopt's to repeat.
     let out = cmd.output().context("running cargo nextest list")?;
+    parse_list(&out)
+}
+
+fn parse_list(out: &std::process::Output) -> Result<Vec<Listed>> {
     if !out.status.success() {
         let err = String::from_utf8_lossy(&out.stderr);
         let tail: Vec<&str> = err.lines().rev().take(40).collect();
@@ -562,6 +574,27 @@ pub fn list(ws: &Workspace, filter: Option<&str>, env: &[(String, String)]) -> R
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_failed_listing_reports_the_exit_and_last_forty_stderr_lines_in_order() {
+        use std::os::unix::process::ExitStatusExt;
+        let mut stderr = b"discarded\nfirst retained\n".to_vec();
+        stderr.extend(b"warning\n".repeat(38));
+        stderr.extend(b"error: \xff\n");
+        let out = std::process::Output {
+            status: std::process::ExitStatus::from_raw(7 << 8),
+            stdout: b"{}".to_vec(),
+            stderr,
+        };
+        assert_eq!(
+            parse_list(&out).unwrap_err().to_string(),
+            format!(
+                "cargo nextest list failed (exit {}):\nfirst retained\n{}error: \u{fffd}",
+                out.status,
+                "warning\n".repeat(38)
+            )
+        );
+    }
 
     #[test]
     fn reads_nextest_status_lines() {

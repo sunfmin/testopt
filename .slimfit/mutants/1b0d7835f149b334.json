@@ -1,0 +1,41 @@
+{
+  "tree": "048f65d05c0aab24ebedb091ce3530e71fe73983+d1fba762150c532c",
+  "picker": "claude-code:42d030ba-e6af-4be2-905b-f01047a78ad3:claude-opus-5-5",
+  "author": "codex:1d73eb27-6424-50ed-b279-aba06b0d0670:default",
+  "picks": {
+    "rust": [
+      {
+        "name": "src/ledger.rs:216:13: delete match arm \"deleted\" in add_from_check",
+        "why": "The rewritten match on `change` gives a deleted test an after_s of 0.0. No test in the diff exercises add_from_check, so a deleted test could quietly get a null after_s instead.",
+        "outcome": "killed",
+        "first_outcome": "survived"
+      },
+      {
+        "name": "src/ledger.rs:44:5: replace add -> Result<Value> with Ok(Default::default())",
+        "why": "The CLI's ledger-add logic (resolving the test, from_times merging, reason, totals and candidates) moved into ledger::add with no new test through it.",
+        "outcome": "killed",
+        "first_outcome": "survived"
+      },
+      {
+        "name": "src/nextest.rs:521:5: replace list -> Result<Vec<Listed>> with Ok(vec![])",
+        "why": "list now just delegates to parse_list after running cargo nextest. The new test covers only parse_list's failure path, so the wrapper and the success parse may go unchecked.",
+        "outcome": "killed",
+        "first_outcome": "survived"
+      },
+      {
+        "name": "src/coverage.rs:911:5: replace check -> Result<Value> with Ok(Default::default())",
+        "why": "check's added and deleted timing now goes through SingleTiming::report. Only report is unit-tested, so whether check's output keeps those timings may be unasserted.",
+        "outcome": "killed",
+        "first_outcome": "survived"
+      },
+      {
+        "name": "src/jobs.rs:291:31: replace > with < in wait",
+        "why": "wait's reworked 30s progress report now goes through progress(); its throttle only affects stderr and is unlikely to be tested.",
+        "outcome": null,
+        "first_outcome": "survived",
+        "gone": true
+      }
+    ]
+  },
+  "added_lines": 180
+}

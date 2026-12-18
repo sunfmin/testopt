@@ -303,3 +303,43 @@ pub fn rank(ws: &Workspace, store: &Store, top: usize, run_id: Option<&str>) -> 
         "trend": if runs.len() > 1 { json!(trend) } else { json!([]) },
     }))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn rank_takes_the_top_files_by_combined_test_seconds() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let store = Store {
+            dir: dir.path().to_owned(),
+        };
+        let ws = Workspace {
+            root: dir.path().to_owned(),
+            target_dir: dir.path().join("target"),
+            id: "ws".into(),
+            packages: vec![],
+        };
+        // Without sources, rank groups by binary. The slowest test is in b,
+        // but c costs more in total, including a test outside the top two.
+        let test = |binary: &str, name: &str, seconds: f64| json!({"binary_id": binary, "name": name, "seconds": seconds, "status": "pass"});
+        store.append(
+            "runs.jsonl",
+            &json!({
+                "id": "r1", "started": "", "ended": "", "dirty": false,
+                "host": "h", "cores": 2, "load_start": 0.0, "load_end": 0.0, "threads": 2,
+                "profile": "default", "selection": "all", "wall_s": 5.0, "success": true,
+                "tests": [test("a", "one", 1.0), test("b", "two", 4.0),
+                          test("c", "three", 3.0), test("c", "four", 2.0)]
+            }),
+        )?;
+        assert_eq!(
+            rank(&ws, &store, 2, None)?["files"],
+            json!([
+                {"file": "(c)", "tests": 2, "seconds": 5.0, "share": 0.5, "est_wall_saving_s": 2.5},
+                {"file": "(b)", "tests": 1, "seconds": 4.0, "share": 0.4, "est_wall_saving_s": 2.0}
+            ])
+        );
+        Ok(())
+    }
+}

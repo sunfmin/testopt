@@ -978,6 +978,58 @@ mod tests {
     }
 
     #[test]
+    fn scan_distinguishes_crate_super_and_self_when_helpers_share_a_name() {
+        use crate::workspace::{Package, Target};
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let src_path = root.join("cases.rs");
+        std::fs::write(
+            &src_path,
+            r#"
+fn wait() { let _ = "sleep 1"; }
+mod outer {
+    fn wait() { let _ = "sleep 2"; }
+    mod inner {
+        fn wait() { let _ = "sleep 3"; }
+        #[test]
+        fn t() {
+            crate::wait();
+            super::wait();
+            super::wait();
+            self::wait();
+            self::wait();
+            self::wait();
+        }
+    }
+}
+"#,
+        )
+        .unwrap();
+        let ws = Workspace {
+            root: root.into(),
+            target_dir: root.join("target"),
+            id: "ws".into(),
+            packages: vec![Package {
+                name: "pkg".into(),
+                dir: root.into(),
+                targets: vec![Target {
+                    name: "cases".into(),
+                    kind: "test".into(),
+                    src_path,
+                }],
+            }],
+        };
+        let id = TestId {
+            binary_id: "pkg::cases".into(),
+            name: "outer::inner::t".into(),
+        };
+        let mut waits = scan(&ws, &id, 1).unwrap().waits;
+        waits.sort_by_key(|w| w.reached);
+        let hits: Vec<_> = waits.iter().map(|w| (w.seconds, w.reached)).collect();
+        assert_eq!(hits, [(Some(1.0), 1), (Some(2.0), 2), (Some(3.0), 3)]);
+    }
+
+    #[test]
     fn a_call_into_another_workspace_crate_is_followed() {
         let (dir, mut idx) = index(&[
             ("t.rs", "#[test]\nfn t() {\n    dep::wait();\n}\n"),
