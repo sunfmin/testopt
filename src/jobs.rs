@@ -288,14 +288,20 @@ pub fn wait(job_dir: &Path, timeout: Duration) -> Result<Value> {
                 timeout.as_secs()
             );
         }
-        if last_say.elapsed() > Duration::from_secs(30) {
-            if let Some(p) = progress(job_dir) {
-                eprintln!("[testopt] waiting: {}", progress_line(&p));
-            }
-            last_say = Instant::now();
+        if let Some(line) = waiting_line(job_dir, &mut last_say, Instant::now()) {
+            eprintln!("[testopt] waiting: {line}");
         }
         std::thread::sleep(Duration::from_millis(500));
     }
+}
+
+/// Poll the result frequently, but read and report progress at most every 30s.
+fn waiting_line(job_dir: &Path, last_say: &mut Instant, now: Instant) -> Option<String> {
+    if now.duration_since(*last_say) <= Duration::from_secs(30) {
+        return None;
+    }
+    *last_say = now;
+    progress(job_dir).as_ref().map(progress_line)
 }
 
 /// A job may have a log before nextest reports progress.
@@ -386,6 +392,30 @@ mod tests {
             err.contains("did not finish") && err.contains("build failed"),
             "{err}"
         );
+        Ok(())
+    }
+
+    #[test]
+    fn waiting_reports_progress_only_after_another_thirty_seconds() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let store = Store {
+            dir: dir.path().into(),
+        };
+        let job = Job::open(&store, "running")?;
+        write_json(
+            &job.progress_path(),
+            &Progress {
+                total: 20,
+                ..Default::default()
+            },
+        )?;
+        let start = Instant::now();
+        let mut last = start;
+        let mut at = |s| waiting_line(&job.dir, &mut last, start + Duration::from_secs(s));
+        assert_eq!(at(30), None);
+        assert_eq!(at(31).as_deref(), Some("0/20, 0 failed, 0s — last: "));
+        assert_eq!(at(32), None);
+        assert!(at(62).is_some());
         Ok(())
     }
 
