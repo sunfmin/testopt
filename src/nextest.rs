@@ -195,6 +195,14 @@ pub struct Progress {
     pub finished: bool,
 }
 
+impl Progress {
+    /// Seconds left at the rate so far, only while partway through the tests.
+    pub fn eta_s(&self) -> Option<f64> {
+        (self.done > 0 && self.done < self.total)
+            .then(|| self.elapsed_s / self.done as f64 * (self.total - self.done) as f64)
+    }
+}
+
 pub struct Running {
     child: Child,
     started: Instant,

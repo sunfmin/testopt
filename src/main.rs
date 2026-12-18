@@ -519,7 +519,7 @@ fn run_cmd(cli: Cli, ws: Workspace, store: Store) -> Result<(Value, i32)> {
             Ok((v, code))
         }
         Cmd::Dash { once, interval } => {
-            dash::run(&ws, &store, once, Duration::from_secs(interval))?;
+            dash::run(&ws.root, &store, once, Duration::from_secs(interval))?;
             Ok((Value::Null, 0))
         }
         Cmd::Ledger { add, next } => match add {

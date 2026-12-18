@@ -13,6 +13,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::{Duration, Instant};
 
+use crate::nextest::Progress;
 use crate::store::{Store, write_json};
 
 pub struct Job {
@@ -288,12 +289,8 @@ pub fn wait(job_dir: &Path, timeout: Duration) -> Result<Value> {
             );
         }
         if last_say.elapsed() > Duration::from_secs(30) {
-            if let Some(line) = std::fs::read(job_dir.join("progress.json"))
-                .ok()
-                .and_then(|b| serde_json::from_slice::<crate::nextest::Progress>(&b).ok())
-                .map(|p| progress_line(&p))
-            {
-                eprintln!("[testopt] waiting: {line}");
+            if let Some(p) = progress(job_dir) {
+                eprintln!("[testopt] waiting: {}", progress_line(&p));
             }
             last_say = Instant::now();
         }
@@ -301,17 +298,22 @@ pub fn wait(job_dir: &Path, timeout: Duration) -> Result<Value> {
     }
 }
 
+/// A job may have a log before nextest reports progress.
+pub fn progress(job_dir: &Path) -> Option<Progress> {
+    serde_json::from_slice(&std::fs::read(job_dir.join("progress.json")).ok()?).ok()
+}
+
 /// One line of a job's progress: `538/993, 0 failed, 209s, ~176s left — last: …`.
-pub fn progress_line(p: &crate::nextest::Progress) -> String {
-    let eta = (p.done > 0 && p.done < p.total)
-        .then(|| p.elapsed_s / p.done as f64 * (p.total - p.done) as f64);
+fn progress_line(p: &Progress) -> String {
     format!(
         "{}/{}, {} failed, {:.0}s{} — last: {}",
         p.done,
         p.total,
         p.failed,
         p.elapsed_s,
-        eta.map(|e| format!(", ~{e:.0}s left")).unwrap_or_default(),
+        p.eta_s()
+            .map(|e| format!(", ~{e:.0}s left"))
+            .unwrap_or_default(),
         p.last
     )
 }
@@ -389,7 +391,7 @@ mod tests {
 
     #[test]
     fn progress_is_one_line_with_an_eta() {
-        let p = crate::nextest::Progress {
+        let p = Progress {
             done: 538,
             total: 993,
             failed: 0,
@@ -401,11 +403,17 @@ mod tests {
             progress_line(&p),
             "538/993, 0 failed, 209s, ~177s left — last: PASS lander::a_landing"
         );
-        let start = crate::nextest::Progress {
+        let start = Progress {
             total: 20,
             ..Default::default()
         };
         assert_eq!(progress_line(&start), "0/20, 0 failed, 0s — last: ");
+        let end = Progress {
+            done: 20,
+            elapsed_s: 30.0,
+            ..start
+        };
+        assert_eq!(progress_line(&end), "20/20, 0 failed, 30s — last: ");
     }
 
     #[test]
