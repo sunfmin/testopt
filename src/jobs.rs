@@ -70,15 +70,45 @@ impl Job {
     }
 }
 
-/// The newest job directory, by name (ids start with a timestamp).
-pub fn latest(store: &Store) -> Option<PathBuf> {
-    let mut dirs: Vec<PathBuf> = std::fs::read_dir(store.jobs_dir())
-        .ok()?
+/// Job ids start with a timestamp. Filter before choosing the newest.
+fn newest(store: &Store, eligible: impl Fn(&Path) -> bool) -> std::io::Result<Option<PathBuf>> {
+    Ok(std::fs::read_dir(store.jobs_dir())?
         .flatten()
         .map(|e| e.path())
-        .collect();
-    dirs.sort();
-    dirs.pop()
+        .filter(|p| eligible(p))
+        .max())
+}
+
+/// A named check or the newest check, even when another command ran since.
+/// A completed check can still report lost coverage.
+pub fn check_result(store: &Store, job: &str) -> Result<(PathBuf, Value)> {
+    let dir = if job == "latest" {
+        newest(store, |p| {
+            p.file_name()
+                .is_some_and(|n| n.to_string_lossy().contains("-check-"))
+        })?
+        .ok_or_else(|| anyhow::anyhow!("no check job yet"))?
+    } else {
+        store.jobs_dir().join(job)
+    };
+    let mut result: Value = serde_json::from_slice(&std::fs::read(dir.join("result.json"))?)?;
+    if result["ok"] != true {
+        bail!(
+            "check job {} did not finish: {}",
+            dir.display(),
+            result["error"]
+        );
+    }
+    Ok((dir, result["result"].take()))
+}
+
+pub fn latest(store: &Store) -> Option<PathBuf> {
+    newest(store, |_| true).ok()?
+}
+
+/// The newest job without a result.
+pub fn unfinished(store: &Store) -> Option<PathBuf> {
+    newest(store, |d| !d.join("result.json").exists()).ok()?
 }
 
 fn shell_quote(s: &str) -> String {
@@ -271,18 +301,6 @@ pub fn wait(job_dir: &Path, timeout: Duration) -> Result<Value> {
     }
 }
 
-/// The newest job without a result.
-pub fn unfinished(store: &Store) -> Option<PathBuf> {
-    let mut dirs: Vec<PathBuf> = std::fs::read_dir(store.jobs_dir())
-        .ok()?
-        .flatten()
-        .map(|e| e.path())
-        .filter(|d| !d.join("result.json").exists())
-        .collect();
-    dirs.sort();
-    dirs.pop()
-}
-
 /// One line of a job's progress: `538/993, 0 failed, 209s, ~176s left — last: …`.
 pub fn progress_line(p: &crate::nextest::Progress) -> String {
     let eta = (p.done > 0 && p.done < p.total)
@@ -332,6 +350,42 @@ fn job_args(args: &[String]) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_latest_job_check_and_unfinished_job_can_all_differ() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let store = Store {
+            dir: dir.path().into(),
+        };
+        Job::open(&store, "20261201-115959-survey-1")?;
+        let newest = Job::open(&store, "20261201-120003-record-1")?;
+        newest.finish(&Ok(Value::Null))?;
+        let check = Job::open(&store, "20261201-120002-check-1")?;
+        check.finish(&Ok(serde_json::json!({"pass": false})))?;
+        let ended = Job::open(&store, "20261201-120001-time-1")?;
+        std::fs::write(ended.dir.join("exit"), "2")?;
+        let old = Job::open(&store, "20261201-120000-check-1")?;
+        old.finish(&Ok(serde_json::json!({"pass": true})))?;
+
+        assert_eq!(latest(&store), Some(newest.dir));
+        assert_eq!(unfinished(&store), Some(ended.dir));
+        assert_eq!(
+            check_result(&store, "latest")?,
+            (check.dir, serde_json::json!({"pass": false}))
+        );
+        assert_eq!(
+            check_result(&store, &old.id)?,
+            (old.dir, serde_json::json!({"pass": true}))
+        );
+        let failed = Job::open(&store, "20261201-120004-check-1")?;
+        failed.finish(&Err(anyhow::anyhow!("build failed")))?;
+        let err = check_result(&store, "latest").unwrap_err().to_string();
+        assert!(
+            err.contains("did not finish") && err.contains("build failed"),
+            "{err}"
+        );
+        Ok(())
+    }
 
     #[test]
     fn progress_is_one_line_with_an_eta() {

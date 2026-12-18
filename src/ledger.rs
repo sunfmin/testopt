@@ -184,31 +184,7 @@ pub fn show(store: &Store, next: usize) -> Result<Value> {
 /// timings (base median before; working-tree median after, 0 for a deleted
 /// test), its reason the check's verdict. `job` is a job id or `latest`.
 fn add_from_check(ws: &Workspace, store: &Store, job: &str, args: &LedgerAdd) -> Result<Value> {
-    let dir = if job == "latest" {
-        let mut checks: Vec<std::path::PathBuf> = std::fs::read_dir(store.jobs_dir())?
-            .flatten()
-            .map(|e| e.path())
-            .filter(|p| {
-                p.file_name()
-                    .is_some_and(|n| n.to_string_lossy().contains("-check-"))
-            })
-            .collect();
-        checks.sort();
-        checks
-            .pop()
-            .ok_or_else(|| anyhow::anyhow!("no check job yet"))?
-    } else {
-        store.jobs_dir().join(job)
-    };
-    let result: Value = serde_json::from_slice(&std::fs::read(dir.join("result.json"))?)?;
-    if result["ok"] != true {
-        bail!(
-            "check job {} did not finish: {}",
-            dir.display(),
-            result["error"]
-        );
-    }
-    let r = &result["result"];
+    let (dir, r) = crate::jobs::check_result(store, job)?;
     let verdict = format!(
         "check {} vs {}: {} ({} lost lines{})",
         dir.file_name()
