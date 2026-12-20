@@ -167,6 +167,14 @@
       "commits_90d": 10,
       "commits_total": 10,
       "reason": "Already deep: the ledger's one home, behind add, show and totals; add resolves the test, its kind, its numbers from a check job or stored timings and the reason, so callers pass arguments and read JSON. Its churn added sources of numbers inside add, not to the interface; nothing outside reaches past it"
+    },
+    {
+      "suite": "rust",
+      "file": "src/record.rs",
+      "prod_lines": 279,
+      "commits_90d": 5,
+      "commits_total": 5,
+      "reason": "Already deep: record and rank are two commands over one type, Run, each hiding nextest's run, the host and its load, and where each test's source lies (Locator caches each binary's module index); callers get JSON or a Run. Its churn is in what a run records, not in the interface"
     }
   ],
   "kept_spans": [
