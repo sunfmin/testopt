@@ -159,6 +159,14 @@
       "commits_90d": 9,
       "commits_total": 9,
       "reason": "Already deep: a job's whole life (open, note, finish, wait with progress, find the latest or unfinished, its check result) and the tmux runner behind start_in_tmux and kill_session, which hide sessions, windows, the env script and the copied binary from every caller; its churn is fixes inside those calls, not interface changes. Splitting tmux out would only spread one concept, the job, over two modules"
+    },
+    {
+      "suite": "rust",
+      "file": "src/ledger.rs",
+      "prod_lines": 268,
+      "commits_90d": 10,
+      "commits_total": 10,
+      "reason": "Already deep: the ledger's one home, behind add, show and totals; add resolves the test, its kind, its numbers from a check job or stored timings and the reason, so callers pass arguments and read JSON. Its churn added sources of numbers inside add, not to the interface; nothing outside reaches past it"
     }
   ],
   "kept_spans": [
