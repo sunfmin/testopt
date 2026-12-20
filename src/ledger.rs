@@ -185,29 +185,11 @@ pub fn show(store: &Store, next: usize) -> Result<Value> {
 /// test), its reason the check's verdict. `job` is a job id or `latest`.
 fn add_from_check(ws: &Workspace, store: &Store, job: &str, args: &LedgerAdd) -> Result<Value> {
     let (dir, r) = crate::jobs::check_result(store, job)?;
-    let verdict = format!(
-        "check {} vs {}: {} ({} lost lines{})",
-        dir.file_name()
-            .map(|n| n.to_string_lossy().into_owned())
-            .unwrap_or_default(),
-        r["base"]
-            .as_str()
-            .map(|b| &b[..b.len().min(9)])
-            .unwrap_or("?"),
-        if r["pass"] == true { "pass" } else { "FAIL" },
-        r["coverage"]["lost_lines"],
-        r["coverage"]["lost"]
-            .as_array()
-            .filter(|l| !l.is_empty())
-            .map(|l| format!(
-                ": {}",
-                l.iter()
-                    .filter_map(|x| x.as_str())
-                    .collect::<Vec<_>>()
-                    .join(", ")
-            ))
-            .unwrap_or_default()
-    );
+    let name = dir
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    let verdict = verdict(&name, &r);
     let mut added = vec![];
     for t in r["tests"]["timing"].as_array().into_iter().flatten() {
         let median = |side: &str| t[side]["median_s"].as_f64();
@@ -254,6 +236,32 @@ fn add_from_check(ws: &Workspace, store: &Store, job: &str, args: &LedgerAdd) ->
     Ok(json!({"from": dir, "added": added}))
 }
 
+/// The verdict of check job `job`, as an entry's reason gives it: pass or
+/// FAIL, and the lines it lost, named.
+fn verdict(job: &str, r: &Value) -> String {
+    format!(
+        "check {} vs {}: {} ({} lost lines{})",
+        job,
+        r["base"]
+            .as_str()
+            .map(|b| &b[..b.len().min(9)])
+            .unwrap_or("?"),
+        if r["pass"] == true { "pass" } else { "FAIL" },
+        r["coverage"]["lost_lines"],
+        r["coverage"]["lost"]
+            .as_array()
+            .filter(|l| !l.is_empty())
+            .map(|l| format!(
+                ": {}",
+                l.iter()
+                    .filter_map(|x| x.as_str())
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            ))
+            .unwrap_or_default()
+    )
+}
+
 /// Before and after from the newest two `time` records of `test`: the
 /// older is before, the newer after; a note when either was flagged.
 fn from_times(store: &Store, test: &str) -> Result<(f64, f64, Option<String>)> {
@@ -293,4 +301,24 @@ fn kind_for(store: &Store, test: &str, given: Option<&str>, change: &str) -> Res
     bail!(
         "no survey row says what kind of test {test} is; give --kind (fixed-wait | poll | process-heavy | redundant | setup | other)"
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_verdict_names_the_lines_a_check_lost() {
+        let r = json!({
+            "base": "0123456789abcdef",
+            "pass": false,
+            "coverage": {"lost_lines": 2, "lost": ["src/lib.rs:10", "src/lib.rs:12"]},
+        });
+        assert_eq!(
+            verdict("7-check-x", &r),
+            "check 7-check-x vs 012345678: FAIL (2 lost lines: src/lib.rs:10, src/lib.rs:12)"
+        );
+        let r = json!({"base": "ab", "pass": true, "coverage": {"lost_lines": 0, "lost": []}});
+        assert_eq!(verdict("j", &r), "check j vs ab: pass (0 lost lines)");
+    }
 }
