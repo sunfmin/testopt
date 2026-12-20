@@ -151,6 +151,14 @@
       "commits_90d": 5,
       "commits_total": 5,
       "reason": "deep already: per-platform process listing, argv and CPU reads behind Sampler (start, finish) and three summaries of what it saw (busy_seconds, peak_concurrency, group_by); about half its lines are the macOS and Linux readers of one interface, so splitting it would only spread one concept"
+    },
+    {
+      "suite": "rust",
+      "file": "src/jobs.rs",
+      "prod_lines": 296,
+      "commits_90d": 9,
+      "commits_total": 9,
+      "reason": "Already deep: a job's whole life (open, note, finish, wait with progress, find the latest or unfinished, its check result) and the tmux runner behind start_in_tmux and kill_session, which hide sessions, windows, the env script and the copied binary from every caller; its churn is fixes inside those calls, not interface changes. Splitting tmux out would only spread one concept, the job, over two modules"
     }
   ],
   "kept_spans": [
