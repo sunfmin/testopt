@@ -162,6 +162,15 @@
       "function": "runner",
       "hash": "36f44d6c66af644b",
       "reason": "The nextest wrapper: runs only as `testopt __cov-runner` in the process nextest spawns for each test inside a coverage job, and ends in exec, which replaces the process before its coverage profile is written, so even the CLI tests that run it record none of its lines. An in-process test cannot call it: it never returns."
+    },
+    {
+      "suite": "rust",
+      "file": "src/dash.rs",
+      "start": 160,
+      "end": 165,
+      "function": "run",
+      "hash": "afaa1020e7cd1d9b",
+      "reason": "The live dashboard's redraw loop: clears the terminal, draws a frame and sleeps, forever, until the user stops it. A fast test could only run it, not assert what it decides; the frame it draws is tested through frame() and the --once path."
     }
   ],
   "measured": {
