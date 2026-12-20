@@ -90,6 +90,16 @@ impl Workspace {
         self.packages.iter().find(|p| p.name == name)
     }
 
+    /// Every bin target of the workspace that is built in `dir`.
+    pub fn built_bins(&self, dir: &Path) -> Vec<PathBuf> {
+        self.packages
+            .iter()
+            .flat_map(|p| p.targets.iter().filter(|t| t.kind == "bin"))
+            .map(|t| dir.join(&t.name))
+            .filter(|b| b.exists())
+            .collect()
+    }
+
     pub fn relative<'a>(&self, path: &'a Path) -> &'a Path {
         path.strip_prefix(&self.root).unwrap_or(path)
     }
@@ -184,4 +194,38 @@ pub fn commit(root: &Path) -> (Option<String>, bool) {
             .map(|o| !o.stdout.is_empty())
             .unwrap_or(false);
     (rev, dirty)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn built_bins_are_the_bin_targets_present_in_the_dir() {
+        let dir = tempfile::tempdir().unwrap();
+        for name in ["tool", "cases"] {
+            std::fs::write(dir.path().join(name), "").unwrap();
+        }
+        let target = |name: &str, kind: &str| Target {
+            name: name.into(),
+            kind: kind.into(),
+            src_path: PathBuf::new(),
+        };
+        let ws = Workspace {
+            root: dir.path().into(),
+            target_dir: dir.path().into(),
+            id: "ws".into(),
+            packages: vec![Package {
+                name: "pkg".into(),
+                dir: dir.path().into(),
+                // `cases` is built but no bin; `unbuilt` is a bin not built.
+                targets: vec![
+                    target("tool", "bin"),
+                    target("cases", "test"),
+                    target("unbuilt", "bin"),
+                ],
+            }],
+        };
+        assert_eq!(ws.built_bins(dir.path()), vec![dir.path().join("tool")]);
+    }
 }
