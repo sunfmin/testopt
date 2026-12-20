@@ -843,6 +843,7 @@ pub fn test_code_lines(path: &Path) -> Vec<(usize, usize)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::workspace::{Package, Target};
 
     fn index(files: &[(&str, &str)]) -> (tempfile::TempDir, Index) {
         let dir = tempfile::tempdir().unwrap();
@@ -979,7 +980,6 @@ mod tests {
 
     #[test]
     fn scan_distinguishes_crate_super_and_self_when_helpers_share_a_name() {
-        use crate::workspace::{Package, Target};
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path();
         let src_path = root.join("cases.rs");
@@ -1027,6 +1027,41 @@ mod outer {
         waits.sort_by_key(|w| w.reached);
         let hits: Vec<_> = waits.iter().map(|w| (w.seconds, w.reached)).collect();
         assert_eq!(hits, [(Some(1.0), 1), (Some(2.0), 2), (Some(3.0), 3)]);
+    }
+
+    #[test]
+    fn a_bare_package_binary_id_is_its_library_and_a_named_one_its_target() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        std::fs::write(root.join("lib.rs"), "#[test]\nfn in_lib() {}\n").unwrap();
+        std::fs::write(root.join("cases.rs"), "#[test]\nfn in_cases() {}\n").unwrap();
+        let target = |name: &str, kind: &str| Target {
+            name: name.into(),
+            kind: kind.into(),
+            src_path: root.join(format!("{name}.rs")),
+        };
+        let ws = Workspace {
+            root: root.into(),
+            target_dir: root.join("target"),
+            id: "ws".into(),
+            packages: vec![Package {
+                name: "pkg".into(),
+                dir: root.into(),
+                targets: vec![target("cases", "test"), target("lib", "lib")],
+            }],
+        };
+        let has = |binary_id: &str, name: &str| {
+            Index::of_binary(&ws, binary_id)
+                .test_fn(&TestId {
+                    binary_id: binary_id.into(),
+                    name: name.into(),
+                })
+                .is_some()
+        };
+        assert!(has("pkg", "in_lib"));
+        assert!(!has("pkg", "in_cases"));
+        assert!(has("pkg::cases", "in_cases"));
+        assert!(!has("pkg::cases", "in_lib"));
     }
 
     #[test]
