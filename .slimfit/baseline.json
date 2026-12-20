@@ -1,13 +1,13 @@
 {
   "suites": {
     "rust": {
-      "prod_lines": 5662,
-      "test_lines": 1675,
-      "tests": 41,
+      "prod_lines": 5667,
+      "test_lines": 1760,
+      "tests": 44,
       "failures": 0,
       "test_seconds": 40.466,
-      "covered_lines": 3899,
-      "uncovered_lines": 276
+      "covered_lines": 3921,
+      "uncovered_lines": 260
     }
   },
   "loosened": [],
@@ -151,6 +151,30 @@
       "commits_90d": 5,
       "commits_total": 5,
       "reason": "deep already: per-platform process listing, argv and CPU reads behind Sampler (start, finish) and three summaries of what it saw (busy_seconds, peak_concurrency, group_by); about half its lines are the macOS and Linux readers of one interface, so splitting it would only spread one concept"
+    },
+    {
+      "suite": "rust",
+      "file": "src/jobs.rs",
+      "prod_lines": 296,
+      "commits_90d": 9,
+      "commits_total": 9,
+      "reason": "Already deep: a job's whole life (open, note, finish, wait with progress, find the latest or unfinished, its check result) and the tmux runner behind start_in_tmux and kill_session, which hide sessions, windows, the env script and the copied binary from every caller; its churn is fixes inside those calls, not interface changes. Splitting tmux out would only spread one concept, the job, over two modules"
+    },
+    {
+      "suite": "rust",
+      "file": "src/ledger.rs",
+      "prod_lines": 268,
+      "commits_90d": 10,
+      "commits_total": 10,
+      "reason": "Already deep: the ledger's one home, behind add, show and totals; add resolves the test, its kind, its numbers from a check job or stored timings and the reason, so callers pass arguments and read JSON. Its churn added sources of numbers inside add, not to the interface; nothing outside reaches past it"
+    },
+    {
+      "suite": "rust",
+      "file": "src/record.rs",
+      "prod_lines": 279,
+      "commits_90d": 5,
+      "commits_total": 5,
+      "reason": "Already deep: record and rank are two commands over one type, Run, each hiding nextest's run, the host and its load, and where each test's source lies (Locator caches each binary's module index); callers get JSON or a Run. Its churn is in what a run records, not in the interface"
     }
   ],
   "kept_spans": [
@@ -162,12 +186,21 @@
       "function": "runner",
       "hash": "36f44d6c66af644b",
       "reason": "The nextest wrapper: runs only as `testopt __cov-runner` in the process nextest spawns for each test inside a coverage job, and ends in exec, which replaces the process before its coverage profile is written, so even the CLI tests that run it record none of its lines. An in-process test cannot call it: it never returns."
+    },
+    {
+      "suite": "rust",
+      "file": "src/dash.rs",
+      "start": 160,
+      "end": 165,
+      "function": "run",
+      "hash": "afaa1020e7cd1d9b",
+      "reason": "The live dashboard's redraw loop: clears the terminal, draws a frame and sleeps, forever, until the user stops it. A fast test could only run it, not assert what it decides; the frame it draws is tested through frame() and the --once path."
     }
   ],
   "measured": {
     "rust": {
-      "uncovered_lines": 276,
-      "test_seconds": 40.871
+      "uncovered_lines": 260,
+      "test_seconds": 45.01
     }
   }
 }

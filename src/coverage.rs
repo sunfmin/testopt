@@ -382,17 +382,8 @@ pub fn collect(
 
     let profdata = llvm_tool(ws, "llvm-profdata")?;
     let llvm_cov = llvm_tool(ws, "llvm-cov")?;
-    // Binaries the tests spawn: every bin target of the workspace, built
-    // into the coverage target dir.
-    let mut bins: Vec<PathBuf> = vec![];
-    for p in &ws.packages {
-        for t in p.targets.iter().filter(|t| t.kind == "bin") {
-            let b = cov_target.join("debug").join(&t.name);
-            if b.exists() {
-                bins.push(b);
-            }
-        }
-    }
+    // Binaries the tests spawn, built into the coverage target dir.
+    let bins = ws.built_bins(&cov_target.join("debug"));
     let test_files = TestCode::new(ws);
     let jobs: Vec<&nextest::Listed> = missing.iter().collect();
     let results = std::sync::Mutex::new(vec![]);

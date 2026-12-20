@@ -1,0 +1,22 @@
+{
+  "tree": "b00e573b23857792250ea57ff709d1dc9e6bfee7+d1fba762150c532c",
+  "picker": "codex:01a29553-4b3a-7821-97eb-1f1a01ec45b5:default",
+  "author": "claude-code:5fd870b2-7276-5fa2-b55e-32d054ad2aa1:opus",
+  "picks": {
+    "rust": [
+      {
+        "name": "src/coverage.rs:282:5: replace collect -> Result<HashMap<TestId, Covered>> with Ok(HashMap::new())",
+        "why": "The new binary discovery test leaves open whether coverage collection actually returns hits from spawned binaries.",
+        "outcome": "killed",
+        "first_outcome": "killed"
+      },
+      {
+        "name": "src/ledger.rs:187:5: replace add_from_check -> Result<Value> with Ok(Default::default())",
+        "why": "The verdict test checks formatting in isolation and could miss a successful check import that writes no ledger entries.",
+        "outcome": "killed",
+        "first_outcome": "killed"
+      }
+    ]
+  },
+  "added_lines": 37
+}

@@ -843,6 +843,7 @@ pub fn test_code_lines(path: &Path) -> Vec<(usize, usize)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::workspace::{Package, Target};
 
     fn index(files: &[(&str, &str)]) -> (tempfile::TempDir, Index) {
         let dir = tempfile::tempdir().unwrap();
@@ -979,7 +980,6 @@ mod tests {
 
     #[test]
     fn scan_distinguishes_crate_super_and_self_when_helpers_share_a_name() {
-        use crate::workspace::{Package, Target};
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path();
         let src_path = root.join("cases.rs");
@@ -1030,6 +1030,41 @@ mod outer {
     }
 
     #[test]
+    fn a_bare_package_binary_id_is_its_library_and_a_named_one_its_target() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        std::fs::write(root.join("lib.rs"), "#[test]\nfn in_lib() {}\n").unwrap();
+        std::fs::write(root.join("cases.rs"), "#[test]\nfn in_cases() {}\n").unwrap();
+        let target = |name: &str, kind: &str| Target {
+            name: name.into(),
+            kind: kind.into(),
+            src_path: root.join(format!("{name}.rs")),
+        };
+        let ws = Workspace {
+            root: root.into(),
+            target_dir: root.join("target"),
+            id: "ws".into(),
+            packages: vec![Package {
+                name: "pkg".into(),
+                dir: root.into(),
+                targets: vec![target("cases", "test"), target("lib", "lib")],
+            }],
+        };
+        let has = |binary_id: &str, name: &str| {
+            Index::of_binary(&ws, binary_id)
+                .test_fn(&TestId {
+                    binary_id: binary_id.into(),
+                    name: name.into(),
+                })
+                .is_some()
+        };
+        assert!(has("pkg", "in_lib"));
+        assert!(!has("pkg", "in_cases"));
+        assert!(has("pkg::cases", "in_cases"));
+        assert!(!has("pkg::cases", "in_lib"));
+    }
+
+    #[test]
     fn a_call_into_another_workspace_crate_is_followed() {
         let (dir, mut idx) = index(&[
             ("t.rs", "#[test]\nfn t() {\n    dep::wait();\n}\n"),
@@ -1061,26 +1096,30 @@ fn t() {
     for _ in 0..3 { run("sh", "sleep 0.2"); }
     rx.recv_timeout(Duration::from_millis(500));
     script!(sh => "sleep 3", { "gate_seconds: 7" });
+    while !ready() { std::thread::sleep(Duration::from_millis(10)); }
 }
 "#,
         )]);
         let (w, _) = scan_of(&idx, "t");
-        let got: Vec<(&str, Option<f64>, usize, bool)> = w
+        let got: Vec<(&str, Option<f64>, usize, bool, bool)> = w
             .iter()
-            .map(|w| (w.kind.as_str(), w.seconds, w.line, w.repeat))
+            .map(|w| (w.kind.as_str(), w.seconds, w.line, w.poll, w.repeat))
             .collect();
         assert_eq!(
             got,
             vec![
-                ("sleep", Some(21.0), 4, false),
-                ("limit", Some(20.0), 5, false),
-                ("limit", Some(5.0), 6, false),
-                ("shell-sleep", Some(0.2), 7, true),
-                ("timeout-wait", Some(0.5), 8, false),
+                ("sleep", Some(21.0), 4, false, false),
+                ("limit", Some(20.0), 5, false, false),
+                ("limit", Some(5.0), 6, false, false),
+                // A `for` repeats its body: no poll.
+                ("shell-sleep", Some(0.2), 7, false, true),
+                ("timeout-wait", Some(0.5), 8, false, false),
                 // A macro whose arguments are no expressions: its strings,
                 // nested groups' too.
-                ("shell-sleep", Some(3.0), 9, false),
-                ("limit", Some(7.0), 9, false),
+                ("shell-sleep", Some(3.0), 9, false, false),
+                ("limit", Some(7.0), 9, false, false),
+                // A `while` waits on its condition: a poll.
+                ("sleep", Some(0.01), 10, true, false),
             ]
         );
     }
