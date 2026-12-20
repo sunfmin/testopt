@@ -1061,26 +1061,30 @@ fn t() {
     for _ in 0..3 { run("sh", "sleep 0.2"); }
     rx.recv_timeout(Duration::from_millis(500));
     script!(sh => "sleep 3", { "gate_seconds: 7" });
+    while !ready() { std::thread::sleep(Duration::from_millis(10)); }
 }
 "#,
         )]);
         let (w, _) = scan_of(&idx, "t");
-        let got: Vec<(&str, Option<f64>, usize, bool)> = w
+        let got: Vec<(&str, Option<f64>, usize, bool, bool)> = w
             .iter()
-            .map(|w| (w.kind.as_str(), w.seconds, w.line, w.repeat))
+            .map(|w| (w.kind.as_str(), w.seconds, w.line, w.poll, w.repeat))
             .collect();
         assert_eq!(
             got,
             vec![
-                ("sleep", Some(21.0), 4, false),
-                ("limit", Some(20.0), 5, false),
-                ("limit", Some(5.0), 6, false),
-                ("shell-sleep", Some(0.2), 7, true),
-                ("timeout-wait", Some(0.5), 8, false),
+                ("sleep", Some(21.0), 4, false, false),
+                ("limit", Some(20.0), 5, false, false),
+                ("limit", Some(5.0), 6, false, false),
+                // A `for` repeats its body: no poll.
+                ("shell-sleep", Some(0.2), 7, false, true),
+                ("timeout-wait", Some(0.5), 8, false, false),
                 // A macro whose arguments are no expressions: its strings,
                 // nested groups' too.
-                ("shell-sleep", Some(3.0), 9, false),
-                ("limit", Some(7.0), 9, false),
+                ("shell-sleep", Some(3.0), 9, false, false),
+                ("limit", Some(7.0), 9, false, false),
+                // A `while` waits on its condition: a poll.
+                ("sleep", Some(0.01), 10, true, false),
             ]
         );
     }
