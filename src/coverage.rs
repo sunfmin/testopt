@@ -357,18 +357,7 @@ pub fn collect(
             ..Default::default()
         },
     )?;
-    // A process that dropped LLVM_PROFILE_FILE (started with a cleared
-    // environment) wrote `default_*.profraw` where it ran: no test can be
-    // told from it. It is moved out of the target's tree and counted, so
-    // the loss is said, not silent.
-    let unattributed = sweep_profiles(&ws.root, began, &cache.join("unattributed"))?;
-    if unattributed > 0 {
-        note(&format!(
-            "coverage: {unattributed} profile(s) written by processes that dropped LLVM_PROFILE_FILE; their lines count for no test"
-        ));
-    }
-    let prior = unattributed_of(&cache);
-    write_json(&cache.join("unattributed.json"), &(prior + unattributed))?;
+    set_aside_unattributed(&ws.root, began, &cache, note)?;
     let status: HashMap<TestId, String> = out
         .tests
         .iter()
@@ -1111,6 +1100,28 @@ pub fn check(ws: &Workspace, store: &Store, o: &CheckOpts, note: &dyn Fn(&str)) 
     }))
 }
 
+/// A process that dropped LLVM_PROFILE_FILE (started with a cleared
+/// environment) wrote `default_*.profraw` where it ran: no test can be told
+/// from it. Those under `root` since `since` are moved to `cache` and added
+/// to its count (`unattributed_of`), so the loss is said, not silent.
+fn set_aside_unattributed(
+    root: &Path,
+    since: std::time::SystemTime,
+    cache: &Path,
+    note: &dyn Fn(&str),
+) -> Result<()> {
+    let found = sweep_profiles(root, since, &cache.join("unattributed"))?;
+    if found > 0 {
+        note(&format!(
+            "coverage: {found} profile(s) written by processes that dropped LLVM_PROFILE_FILE; their lines count for no test"
+        ));
+    }
+    write_json(
+        &cache.join("unattributed.json"),
+        &(unattributed_of(cache) + found),
+    )
+}
+
 /// Moves every `.profraw` under `root` (but `target`) written since `since`
 /// into `dest`; how many there were.
 fn sweep_profiles(root: &Path, since: std::time::SystemTime, dest: &Path) -> Result<usize> {
@@ -1290,6 +1301,30 @@ mod tests {
             json!({"test": "pkg works", "change": "added", "base": null,
                    "head": null, "delta_s": null})
         );
+    }
+
+    #[test]
+    fn profiles_no_test_can_be_told_from_are_said_and_counted_over_runs() {
+        let dir = tempfile::tempdir().unwrap();
+        let (root, cache) = (dir.path().join("ws"), dir.path().join("cache"));
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::create_dir_all(&cache).unwrap();
+        let since = std::time::SystemTime::UNIX_EPOCH;
+        let said = std::cell::RefCell::new(vec![]);
+        let run = |profiles: &[&str]| {
+            for p in profiles {
+                std::fs::write(root.join(p), "").unwrap();
+            }
+            let note = |m: &str| said.borrow_mut().push(m.to_string());
+            set_aside_unattributed(&root, since, &cache, &note).unwrap();
+            (said.take(), unattributed_of(&cache))
+        };
+        let (notes, total) = run(&["default_1.profraw", "default_2.profraw"]);
+        assert_eq!(notes.len(), 1, "{notes:?}");
+        assert!(notes[0].contains("2 profile(s)"), "{notes:?}");
+        assert_eq!(total, 2);
+        assert_eq!(run(&[]), (vec![], 2), "nothing new: nothing said");
+        assert_eq!(run(&["default_3.profraw"]).1, 3);
     }
 
     #[test]
