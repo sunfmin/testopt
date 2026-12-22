@@ -4,6 +4,7 @@
 //! the tools, and the command to run next.
 
 use serde_json::{Value, json};
+use std::collections::BTreeMap;
 use std::process::Command;
 
 use crate::jobs;
@@ -58,7 +59,7 @@ pub fn status(ws: &Workspace, store: &Store) -> Value {
     }
     let run_ok = latest.is_some_and(|r| r.commit == head && r.tests.len() > 1);
     if !run_ok {
-        next.extend(record_steps(&ws.root, !env.is_empty()));
+        next.extend(record_steps(&ws.root, &env));
     } else if survey.is_empty() {
         next.push("testopt --tmux survey --top 20".into());
     }
@@ -128,9 +129,9 @@ fn unfinished_jobs(store: &Store) -> Vec<Value> {
 
 /// The steps to a run of the tree at `root`: its gate's environment, where
 /// it has a gate and none is kept yet, then a run for each profile.
-fn record_steps(root: &std::path::Path, env_kept: bool) -> Vec<String> {
+fn record_steps(root: &std::path::Path, env: &BTreeMap<String, String>) -> Vec<String> {
     let mut steps = vec![];
-    if !env_kept && root.join("gate.sh").exists() {
+    if env.is_empty() && root.join("gate.sh").exists() {
         steps.push(
             "record the gate's environment first: testopt env set NAME=value … (see ./gate.sh)"
                 .into(),
@@ -170,10 +171,12 @@ mod tests {
     fn a_gate_s_environment_is_recorded_before_the_first_run_until_it_is_kept() {
         let dir = tempfile::tempdir().unwrap();
         let record = "testopt --tmux record";
-        assert_eq!(record_steps(dir.path(), false), [record], "no gate");
+        let none = BTreeMap::new();
+        let kept = BTreeMap::from([("NAME".to_string(), "value".to_string())]);
+        assert_eq!(record_steps(dir.path(), &none), [record], "no gate");
         std::fs::write(dir.path().join("gate.sh"), "").unwrap();
-        assert_eq!(record_steps(dir.path(), true), [record], "kept");
-        let steps = record_steps(dir.path(), false);
+        assert_eq!(record_steps(dir.path(), &kept), [record], "kept");
+        let steps = record_steps(dir.path(), &none);
         assert_eq!(steps.len(), 2, "{steps:?}");
         assert!(steps[0].contains("testopt env set NAME=value"), "{steps:?}");
         assert_eq!(steps[1], record);

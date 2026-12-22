@@ -953,12 +953,11 @@ pub fn check(ws: &Workspace, store: &Store, o: &CheckOpts, note: &dyn Fn(&str)) 
                     .filter(|c| c.lines.get(f).is_some_and(|s| s.contains(&l)))
                     .map(|c| c.test.to_string())
                     .collect();
-                if lost_detail.len() < 30 {
-                    lost_detail.push(json!({"at": format!("{hf}:{hl}"), "base_at": format!("{f}:{l}"), "covered_at_base_by": by}));
-                }
+                lost_detail.push(json!({"at": format!("{hf}:{hl}"), "base_at": format!("{f}:{l}"), "covered_at_base_by": by}));
             }
         }
     }
+    lost_detail.truncate(30);
 
     // Touched tests: gone, new, or with a different body.
     let base_tests: BTreeSet<TestId> = base_cov.keys().cloned().collect();

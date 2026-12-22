@@ -347,7 +347,7 @@ pub fn state(job_dir: &Path) -> State {
         .ok()
         .and_then(|m| m.elapsed().ok());
     match log_age {
-        Some(age) if age < Duration::from_secs(120) => State::Running,
+        Some(age) if age.as_secs() < 120 => State::Running,
         _ => State::Silent,
     }
 }
