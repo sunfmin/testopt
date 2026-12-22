@@ -18,7 +18,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::{Command, Output};
 
 use crate::nextest::{self, Spec, TestId};
 use crate::record::round;
@@ -170,14 +170,9 @@ fn cov_env(ws: &Workspace, target_dir: &Path) -> Result<(Vec<(String, String)>, 
     if !out.status.success() {
         out = show(false)?;
     }
-    if !out.status.success() {
-        bail!(
-            "cargo llvm-cov show-env failed: {}",
-            String::from_utf8_lossy(&out.stderr)
-        );
-    }
+    let shown = succeeded("cargo llvm-cov show-env", out)?;
     let mut env = vec![];
-    for line in String::from_utf8_lossy(&out.stdout).lines() {
+    for line in String::from_utf8_lossy(&shown).lines() {
         let Some(rest) = line.strip_prefix("export ") else {
             continue;
         };
@@ -240,6 +235,14 @@ fn unquote(v: &str) -> String {
         }
     }
     out
+}
+
+/// What the program `what` printed, or its stderr as the error if it failed.
+fn succeeded(what: &str, out: Output) -> Result<Vec<u8>> {
+    if !out.status.success() {
+        bail!("{what}: {}", String::from_utf8_lossy(&out.stderr));
+    }
+    Ok(out.stdout)
 }
 
 /// Where coverage of tree `tree` is cached.
@@ -439,17 +442,12 @@ fn export_one(
         return Ok((Lines::new(), Lines::new()));
     }
     let merged = dir.join("merged.profdata");
-    let st = Command::new(profdata)
+    let merge = Command::new(profdata)
         .args(["merge", "-sparse", "-o"])
         .arg(&merged)
         .args(&raws)
         .output()?;
-    if !st.status.success() {
-        bail!(
-            "llvm-profdata merge: {}",
-            String::from_utf8_lossy(&st.stderr)
-        );
-    }
+    succeeded("llvm-profdata merge", merge)?;
     let mut cmd = Command::new(llvm_cov);
     cmd.args(["export", "-format=lcov", "-skip-functions"])
         .arg(format!("-instr-profile={}", merged.display()))
@@ -458,15 +456,8 @@ fn export_one(
     for b in bins {
         cmd.arg("-object").arg(b);
     }
-    let out = cmd.output()?;
-    if !out.status.success() {
-        bail!("llvm-cov export: {}", String::from_utf8_lossy(&out.stderr));
-    }
-    Ok(parse_lcov(
-        &String::from_utf8_lossy(&out.stdout),
-        ws,
-        test_code,
-    ))
+    let lcov = succeeded("llvm-cov export", cmd.output()?)?;
+    Ok(parse_lcov(&String::from_utf8_lossy(&lcov), ws, test_code))
 }
 
 /// Which lines of the workspace are test code.
@@ -734,10 +725,8 @@ impl LineMap {
             ])
             .current_dir(root)
             .output()?;
-        if !out.status.success() {
-            bail!("git diff {base}: {}", String::from_utf8_lossy(&out.stderr));
-        }
-        Ok(LineMap::parse(&String::from_utf8_lossy(&out.stdout)))
+        let diff = succeeded(&format!("git diff {base}"), out)?;
+        Ok(LineMap::parse(&String::from_utf8_lossy(&diff)))
     }
 
     pub fn parse(diff: &str) -> LineMap {
@@ -822,22 +811,17 @@ fn base_tree(store: &Store, root: &Path, commit: &str) -> Result<PathBuf> {
     }
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir)?;
-    let archive = Command::new("git")
+    let out = Command::new("git")
         .args(["archive", "--format=tar", commit])
         .current_dir(root)
         .output()?;
-    if !archive.status.success() {
-        bail!(
-            "git archive {commit}: {}",
-            String::from_utf8_lossy(&archive.stderr)
-        );
-    }
+    let archive = succeeded(&format!("git archive {commit}"), out)?;
     let mut tar = Command::new("tar")
         .args(["-x", "-f", "-", "-C"])
         .arg(&dir)
         .stdin(std::process::Stdio::piped())
         .spawn()?;
-    std::io::Write::write_all(tar.stdin.as_mut().unwrap(), &archive.stdout)?;
+    std::io::Write::write_all(tar.stdin.as_mut().unwrap(), &archive)?;
     drop(tar.stdin.take());
     if !tar.wait()?.success() {
         bail!("extracting {commit}");
@@ -1325,6 +1309,19 @@ mod tests {
         assert_eq!(total, 2);
         assert_eq!(run(&[]), (vec![], 2), "nothing new: nothing said");
         assert_eq!(run(&["default_3.profraw"]).1, 3);
+    }
+
+    #[test]
+    fn a_failed_program_s_stderr_is_the_error_not_an_empty_answer() {
+        use std::os::unix::process::ExitStatusExt;
+        let out = |code: i32| Output {
+            status: std::process::ExitStatus::from_raw(code << 8),
+            stdout: b"tree".to_vec(),
+            stderr: b"fatal: bad object".to_vec(),
+        };
+        assert_eq!(succeeded("git archive abc", out(0)).unwrap(), b"tree");
+        let e = succeeded("git archive abc", out(128)).unwrap_err();
+        assert_eq!(e.to_string(), "git archive abc: fatal: bad object");
     }
 
     #[test]
