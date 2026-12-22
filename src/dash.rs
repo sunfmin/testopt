@@ -7,6 +7,7 @@ use std::path::Path;
 use std::time::Duration;
 
 use crate::host::Load;
+use crate::jobs::State;
 use crate::ledger::{Entry, totals};
 use crate::record::Run;
 use crate::store::Store;
@@ -30,8 +31,7 @@ fn frame(root: &Path, store: &Store) -> String {
                 .map(|n| n.to_string_lossy().into_owned())
                 .unwrap_or_default();
             let progress = crate::jobs::progress(&dir);
-            let done = dir.join("result.json").exists();
-            let state = if done { "finished" } else { "running" };
+            let state = crate::jobs::state(&dir);
             let _ = writeln!(s, "job {id}: {state}");
             if let Some(p) = progress {
                 let pct = if p.total > 0 {
@@ -43,7 +43,7 @@ fn frame(root: &Path, store: &Store) -> String {
                 let filled = (pct / 100.0 * width as f64).round() as usize;
                 let eta = p
                     .eta_s()
-                    .filter(|_| !done)
+                    .filter(|_| !matches!(state, State::Finished | State::Ended(_)))
                     .map(|e| format!("  ~{e:.0}s left"))
                     .unwrap_or_default();
                 let _ = writeln!(
@@ -196,6 +196,30 @@ mod tests {
         let finished = frame(dir.path(), &store);
         assert!(finished.contains("job partial: finished"), "{finished}");
         assert!(finished.contains("2/5 tests, 0 failed, 8s\n"), "{finished}");
+        Ok(())
+    }
+
+    #[test]
+    fn a_job_that_ended_without_a_result_is_not_shown_running() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let store = Store {
+            dir: dir.path().into(),
+        };
+        let job = crate::jobs::Job::open(&store, "dead")?;
+        let progress = Progress {
+            done: 2,
+            total: 5,
+            elapsed_s: 8.0,
+            ..Default::default()
+        };
+        crate::store::write_json(&job.progress_path(), &progress)?;
+        std::fs::write(job.dir.join("exit"), "101\n")?;
+        let f = frame(dir.path(), &store);
+        assert!(
+            f.contains("job dead: ended without a result (exit 101)\n"),
+            "{f}"
+        );
+        assert!(f.contains("2/5 tests, 0 failed, 8s\n"), "no time left: {f}");
         Ok(())
     }
 
