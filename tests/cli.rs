@@ -59,15 +59,21 @@ fn fixture_command(program: &str) -> Command {
 impl Fixture {
     /// A copy of the fixture in its own git repository, with its own store.
     fn new() -> Fixture {
+        Fixture::at("")
+    }
+
+    /// As `new`, the workspace in the repository's directory `sub`.
+    fn at(sub: &str) -> Fixture {
         let dir = tempfile::tempdir().unwrap();
-        let root = dir.path().join("ws");
+        let repo = dir.path().join("ws");
+        let root = repo.join(sub);
         copy_dir(
             &Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixture"),
             &root,
         );
-        git(&root, &["init", "-q"]);
-        git(&root, &["add", "-A"]);
-        git(&root, &["commit", "-qm", "base"]);
+        git(&repo, &["init", "-q"]);
+        git(&repo, &["add", "-A"]);
+        git(&repo, &["commit", "-qm", "base"]);
         let home = dir.path().join("home");
         Fixture {
             _dir: dir,
@@ -401,7 +407,8 @@ fn check_fails_when_a_line_loses_its_only_test_and_passes_otherwise() {
 
 #[test]
 fn check_maps_lines_moved_by_an_edit_above_them() {
-    let fx = Fixture::new();
+    // In a directory of its repository: git's paths are not the workspace's.
+    let fx = Fixture::at("sub");
     // Two lines added above `classify`: every covered line moves down, and
     // none is lost.
     let lib = fx.root.join("src/lib.rs");

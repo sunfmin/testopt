@@ -720,6 +720,7 @@ impl LineMap {
                 "--no-color",
                 "-U0",
                 "-M",
+                "--relative",
                 base,
                 "--",
             ])
@@ -803,8 +804,9 @@ impl LineMap {
 }
 
 /// A clean copy of `commit`'s tree, from `git archive` (the target repo is
-/// not written to: no worktree, no checkout).
-fn base_tree(store: &Store, root: &Path, commit: &str) -> Result<PathBuf> {
+/// not written to: no worktree, no checkout). From `top`, the repository's
+/// root: in a directory below it, `git archive` copies that directory alone.
+fn base_tree(store: &Store, top: &Path, commit: &str) -> Result<PathBuf> {
     let dir = store.dir.join("src").join(commit);
     if dir.join(".testopt-complete").exists() {
         return Ok(dir);
@@ -813,7 +815,7 @@ fn base_tree(store: &Store, root: &Path, commit: &str) -> Result<PathBuf> {
     std::fs::create_dir_all(&dir)?;
     let out = Command::new("git")
         .args(["archive", "--format=tar", commit])
-        .current_dir(root)
+        .current_dir(top)
         .output()?;
     let archive = succeeded(&format!("git archive {commit}"), out)?;
     let mut tar = Command::new("tar")
@@ -881,21 +883,15 @@ pub fn check(ws: &Workspace, store: &Store, o: &CheckOpts, note: &dyn Fn(&str)) 
         bail!("{} is not a commit here", o.base);
     }
     let commit = String::from_utf8_lossy(&rev.stdout).trim().to_string();
-    let base_dir = base_tree(store, &ws.root, &commit)?;
-    // The base copy sits in the store; its paths say where the workspace
-    // root is within it.
-    let rel_root = {
-        let top = Command::new("git")
-            .args(["rev-parse", "--show-toplevel"])
-            .current_dir(&ws.root)
-            .output()?;
-        let top = PathBuf::from(String::from_utf8_lossy(&top.stdout).trim());
-        ws.root
-            .strip_prefix(&top)
-            .map(Path::to_path_buf)
-            .unwrap_or_default()
-    };
-    let base_ws = Workspace::find(&base_dir.join(&rel_root))?;
+    let top = Command::new("git")
+        .args(["rev-parse", "--show-toplevel"])
+        .current_dir(&ws.root)
+        .output()?;
+    let top = PathBuf::from(String::from_utf8_lossy(&top.stdout).trim());
+    let base_dir = base_tree(store, &top, &commit)?;
+    // The workspace is where it is in the repository, in the copy too.
+    let rel_root = ws.root.strip_prefix(&top).unwrap_or(Path::new(""));
+    let base_ws = Workspace::find(&base_dir.join(rel_root))?;
     // The base builds into target dirs of its own: cargo names a workspace
     // crate's artifacts the same whatever its path, so a shared dir would
     // find one tree's build fresh for the other.
@@ -916,29 +912,12 @@ pub fn check(ws: &Workspace, store: &Store, o: &CheckOpts, note: &dyn Fn(&str)) 
     let base_u = union(&base_cov);
     let head_u = union(&head_cov);
     let map = LineMap::from_git(&ws.root, &commit)?;
-    let prefix = |f: &str| -> String {
-        if rel_root.as_os_str().is_empty() {
-            f.to_string()
-        } else {
-            format!("{}/{f}", rel_root.display())
-        }
-    };
-    let unprefix = |f: &str| -> String {
-        if rel_root.as_os_str().is_empty() {
-            f.to_string()
-        } else {
-            f.strip_prefix(&format!("{}/", rel_root.display()))
-                .unwrap_or(f)
-                .to_string()
-        }
-    };
     let mut lost = Lines::new();
     let mut gone = 0usize;
     for (f, ls) in &base_u {
         for &l in ls {
-            match map.map(&prefix(f), l) {
+            match map.map(f, l) {
                 Some((hf, hl)) => {
-                    let hf = unprefix(&hf);
                     if !head_u.get(&hf).is_some_and(|s| s.contains(&hl)) {
                         lost.entry(hf).or_default().insert(hl);
                     }
@@ -954,8 +933,7 @@ pub fn check(ws: &Workspace, store: &Store, o: &CheckOpts, note: &dyn Fn(&str)) 
     let mut lost_arms = Lines::new();
     for (f, units) in &base_arms {
         for &u in units {
-            if let Some((hf, hl)) = map.map(&prefix(f), arm_line(u)) {
-                let hf = unprefix(&hf);
+            if let Some((hf, hl)) = map.map(f, arm_line(u)) {
                 let moved = (hl << 8) | (u & 0xff);
                 if !head_arms.get(&hf).is_some_and(|s| s.contains(&moved)) {
                     lost_arms.entry(hf).or_default().insert(moved);
@@ -967,8 +945,8 @@ pub fn check(ws: &Workspace, store: &Store, o: &CheckOpts, note: &dyn Fn(&str)) 
     let mut lost_detail = vec![];
     for (f, ls) in &base_u {
         for &l in ls {
-            if let Some((hf, hl)) = map.map(&prefix(f), l)
-                && lost.get(&unprefix(&hf)).is_some_and(|s| s.contains(&hl))
+            if let Some((hf, hl)) = map.map(f, l)
+                && lost.get(&hf).is_some_and(|s| s.contains(&hl))
             {
                 let by: Vec<String> = base_cov
                     .values()
@@ -976,7 +954,7 @@ pub fn check(ws: &Workspace, store: &Store, o: &CheckOpts, note: &dyn Fn(&str)) 
                     .map(|c| c.test.to_string())
                     .collect();
                 if lost_detail.len() < 30 {
-                    lost_detail.push(json!({"at": format!("{}:{hl}", unprefix(&hf)), "base_at": format!("{f}:{l}"), "covered_at_base_by": by}));
+                    lost_detail.push(json!({"at": format!("{hf}:{hl}"), "base_at": format!("{f}:{l}"), "covered_at_base_by": by}));
                 }
             }
         }
