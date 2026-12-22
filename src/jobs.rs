@@ -107,9 +107,17 @@ pub fn latest(store: &Store) -> Option<PathBuf> {
     newest(store, |_| true).ok()?
 }
 
-/// The newest job without a result.
-pub fn unfinished(store: &Store) -> Option<PathBuf> {
-    newest(store, |d| !d.join("result.json").exists()).ok()?
+/// Every job without a result, oldest first.
+pub fn without_result(store: &Store) -> Vec<PathBuf> {
+    let mut dirs: Vec<PathBuf> = std::fs::read_dir(store.jobs_dir())
+        .into_iter()
+        .flatten()
+        .flatten()
+        .map(|e| e.path())
+        .filter(|d| state(d) != State::Finished)
+        .collect();
+    dirs.sort();
+    dirs
 }
 
 fn shell_quote(s: &str) -> String {
@@ -416,7 +424,7 @@ mod tests {
         old.finish(&Ok(serde_json::json!({"pass": true})))?;
 
         assert_eq!(latest(&store), Some(newest.dir));
-        assert_eq!(unfinished(&store), Some(ended.dir));
+        assert_eq!(without_result(&store).pop(), Some(ended.dir));
         assert_eq!(
             check_result(&store, "latest")?,
             (check.dir, serde_json::json!({"pass": false}))

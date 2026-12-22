@@ -453,7 +453,8 @@ fn run_cmd(cli: Cli, ws: Workspace, store: Store) -> Result<(Value, i32)> {
         Cmd::Wait { job, timeout } => {
             let dir = match job {
                 Some(j) => store.jobs_dir().join(j),
-                None => jobs::unfinished(&store)
+                None => jobs::without_result(&store)
+                    .pop()
                     .ok_or_else(|| anyhow::anyhow!("no job without a result"))?,
             };
             let mut v = jobs::wait(&dir, Duration::from_secs(timeout))?;

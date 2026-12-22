@@ -6,6 +6,7 @@
 use serde_json::{Value, json};
 use std::process::Command;
 
+use crate::jobs;
 use crate::record::{Run, round};
 use crate::store::Store;
 use crate::workspace::{Workspace, commit};
@@ -113,25 +114,16 @@ pub fn status(ws: &Workspace, store: &Store) -> Value {
 
 /// Jobs without a result: running, or ended without one (killed).
 fn unfinished_jobs(store: &Store) -> Vec<Value> {
-    let mut jobs = vec![];
-    if let Ok(entries) = std::fs::read_dir(store.jobs_dir()) {
-        for e in entries.flatten() {
-            let dir = e.path();
-            if dir.join("result.json").exists() {
-                continue;
-            }
-            let progress: Value = std::fs::read(dir.join("progress.json"))
-                .ok()
-                .and_then(|b| serde_json::from_slice(&b).ok())
-                .unwrap_or(Value::Null);
-            jobs.push(json!({
-                "job": e.file_name().to_string_lossy(),
-                "state": crate::jobs::state(&dir).to_string(),
-                "progress": progress,
-            }));
-        }
-    }
-    jobs
+    jobs::without_result(store)
+        .iter()
+        .map(|dir| {
+            json!({
+                "job": dir.file_name().map(|n| n.to_string_lossy()),
+                "state": jobs::state(dir).to_string(),
+                "progress": jobs::progress(dir),
+            })
+        })
+        .collect()
 }
 
 /// The steps to a run of the tree at `root`: its gate's environment, where
@@ -202,12 +194,16 @@ mod tests {
         };
         job("1-done", &[("log", ""), ("result.json", "{}")]);
         job("2-ended", &[("log", ""), ("exit", "3\n")]);
+        let progress = json!(crate::nextest::Progress {
+            done: 1,
+            ..Default::default()
+        });
         job(
             "3-running",
-            &[("log", "x"), ("progress.json", r#"{"done":1}"#)],
+            &[("log", "x"), ("progress.json", &progress.to_string())],
         );
         job("4-silent", &[]);
-        let mut got: Vec<(String, String, Value)> = unfinished_jobs(&store)
+        let got: Vec<(String, String, Value)> = unfinished_jobs(&store)
             .into_iter()
             .map(|j| {
                 (
@@ -217,7 +213,6 @@ mod tests {
                 )
             })
             .collect();
-        got.sort_by(|a, b| a.0.cmp(&b.0));
         assert_eq!(
             got,
             vec![
@@ -226,7 +221,7 @@ mod tests {
                     "ended without a result (exit 3)".into(),
                     Value::Null
                 ),
-                ("3-running".into(), "running".into(), json!({"done": 1})),
+                ("3-running".into(), "running".into(), progress),
                 (
                     "4-silent".into(),
                     "silent for 2+ minutes (killed?)".into(),
