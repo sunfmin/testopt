@@ -1,0 +1,28 @@
+{
+  "tree": "cdd8617bfcb2b93e9decf9affc8f24f33cbd7643+d1fba762150c532c",
+  "picker": "codex:01a29fd2-8298-7d31-9805-786a0cfedbd5:default",
+  "author": "claude-code:6c2f2817-72d1-5c71-acfb-baa251df90bb:opus",
+  "picks": {
+    "rust": [
+      {
+        "name": "src/coverage.rs:810:5: replace base_tree -> Result<PathBuf> with Ok(Default::default())",
+        "why": "An empty archive path may silently resolve to the live workspace, masking differences between base and head.",
+        "outcome": "killed",
+        "first_outcome": "killed"
+      },
+      {
+        "name": "src/coverage.rs:921:24: delete ! in check",
+        "why": "Checks whether coverage comparisons distinguish retained lines from lost lines after workspace-relative remapping.",
+        "outcome": "killed",
+        "first_outcome": "killed"
+      },
+      {
+        "name": "src/status.rs:61:8: delete ! in status",
+        "why": "The new record_steps tests exercise the helper directly and may miss status recommending recording when a valid run already exists.",
+        "outcome": "killed",
+        "first_outcome": "killed"
+      }
+    ]
+  },
+  "added_lines": 126
+}

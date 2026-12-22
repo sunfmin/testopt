@@ -4,8 +4,10 @@
 //! the tools, and the command to run next.
 
 use serde_json::{Value, json};
+use std::collections::BTreeMap;
 use std::process::Command;
 
+use crate::jobs;
 use crate::record::{Run, round};
 use crate::store::Store;
 use crate::workspace::{Workspace, commit};
@@ -57,16 +59,7 @@ pub fn status(ws: &Workspace, store: &Store) -> Value {
     }
     let run_ok = latest.is_some_and(|r| r.commit == head && r.tests.len() > 1);
     if !run_ok {
-        if env.is_empty() && ws.root.join("gate.sh").exists() {
-            next.push(
-                "record the gate's environment first: testopt env set NAME=value … (see ./gate.sh)"
-                    .into(),
-            );
-        }
-        next.push("testopt --tmux record".into());
-        for p in nextest_profiles(&ws.root) {
-            next.push(format!("testopt --tmux record --profile {p}"));
-        }
+        next.extend(record_steps(&ws.root, &env));
     } else if survey.is_empty() {
         next.push("testopt --tmux survey --top 20".into());
     }
@@ -122,41 +115,33 @@ pub fn status(ws: &Workspace, store: &Store) -> Value {
 
 /// Jobs without a result: running, or ended without one (killed).
 fn unfinished_jobs(store: &Store) -> Vec<Value> {
-    let mut jobs = vec![];
-    if let Ok(entries) = std::fs::read_dir(store.jobs_dir()) {
-        for e in entries.flatten() {
-            let dir = e.path();
-            if dir.join("result.json").exists() {
-                continue;
-            }
-            let log_age_s = std::fs::metadata(dir.join("log"))
-                .and_then(|m| m.modified())
-                .ok()
-                .and_then(|m| m.elapsed().ok())
-                .map(|d| d.as_secs());
-            let progress: Value = std::fs::read(dir.join("progress.json"))
-                .ok()
-                .and_then(|b| serde_json::from_slice(&b).ok())
-                .unwrap_or(Value::Null);
-            let exit = std::fs::read_to_string(dir.join("exit")).ok();
-            jobs.push(json!({
-                "job": e.file_name().to_string_lossy(),
-                "state": job_state(exit, log_age_s),
-                "progress": progress,
-            }));
-        }
-    }
-    jobs
+    jobs::without_result(store)
+        .iter()
+        .map(|dir| {
+            json!({
+                "job": dir.file_name().map(|n| n.to_string_lossy()),
+                "state": jobs::state(dir).to_string(),
+                "progress": jobs::progress(dir),
+            })
+        })
+        .collect()
 }
 
-/// A job without a result: ended, with its exit code; running, while its
-/// log changed in the last 2 minutes; else silent.
-fn job_state(exit: Option<String>, log_age_s: Option<u64>) -> String {
-    match (exit, log_age_s) {
-        (Some(code), _) => format!("ended without a result (exit {})", code.trim()),
-        (None, Some(age)) if age < 120 => "running".to_string(),
-        (None, _) => "silent for 2+ minutes (killed?)".to_string(),
+/// The steps to a run of the tree at `root`: its gate's environment, where
+/// it has a gate and none is kept yet, then a run for each profile.
+fn record_steps(root: &std::path::Path, env: &BTreeMap<String, String>) -> Vec<String> {
+    let mut steps = vec![];
+    if env.is_empty() && root.join("gate.sh").exists() {
+        steps.push(
+            "record the gate's environment first: testopt env set NAME=value … (see ./gate.sh)"
+                .into(),
+        );
     }
+    steps.push("testopt --tmux record".into());
+    for p in nextest_profiles(root) {
+        steps.push(format!("testopt --tmux record --profile {p}"));
+    }
+    steps
 }
 
 /// The profiles the workspace's `.config/nextest.toml` names, but `default`.
@@ -183,6 +168,21 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_gate_s_environment_is_recorded_before_the_first_run_until_it_is_kept() {
+        let dir = tempfile::tempdir().unwrap();
+        let record = "testopt --tmux record";
+        let none = BTreeMap::new();
+        let kept = BTreeMap::from([("NAME".to_string(), "value".to_string())]);
+        assert_eq!(record_steps(dir.path(), &none), [record], "no gate");
+        std::fs::write(dir.path().join("gate.sh"), "").unwrap();
+        assert_eq!(record_steps(dir.path(), &kept), [record], "kept");
+        let steps = record_steps(dir.path(), &none);
+        assert_eq!(steps.len(), 2, "{steps:?}");
+        assert!(steps[0].contains("testopt env set NAME=value"), "{steps:?}");
+        assert_eq!(steps[1], record);
+    }
+
+    #[test]
     fn a_job_without_a_result_is_running_ended_or_silent() {
         let dir = tempfile::tempdir().unwrap();
         let store = Store {
@@ -197,12 +197,16 @@ mod tests {
         };
         job("1-done", &[("log", ""), ("result.json", "{}")]);
         job("2-ended", &[("log", ""), ("exit", "3\n")]);
+        let progress = json!(crate::nextest::Progress {
+            done: 1,
+            ..Default::default()
+        });
         job(
             "3-running",
-            &[("log", "x"), ("progress.json", r#"{"done":1}"#)],
+            &[("log", "x"), ("progress.json", &progress.to_string())],
         );
         job("4-silent", &[]);
-        let mut got: Vec<(String, String, Value)> = unfinished_jobs(&store)
+        let got: Vec<(String, String, Value)> = unfinished_jobs(&store)
             .into_iter()
             .map(|j| {
                 (
@@ -212,7 +216,6 @@ mod tests {
                 )
             })
             .collect();
-        got.sort_by(|a, b| a.0.cmp(&b.0));
         assert_eq!(
             got,
             vec![
@@ -221,20 +224,13 @@ mod tests {
                     "ended without a result (exit 3)".into(),
                     Value::Null
                 ),
-                ("3-running".into(), "running".into(), json!({"done": 1})),
+                ("3-running".into(), "running".into(), progress),
                 (
                     "4-silent".into(),
                     "silent for 2+ minutes (killed?)".into(),
                     Value::Null
                 ),
             ]
-        );
-        // Silent from two minutes without a log line, not before.
-        assert_eq!(job_state(None, Some(119)), "running", "at 119s");
-        assert_eq!(
-            job_state(None, Some(120)),
-            "silent for 2+ minutes (killed?)",
-            "at 120s"
         );
     }
 }

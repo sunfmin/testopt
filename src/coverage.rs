@@ -18,7 +18,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::{Command, Output};
 
 use crate::nextest::{self, Spec, TestId};
 use crate::record::round;
@@ -170,14 +170,9 @@ fn cov_env(ws: &Workspace, target_dir: &Path) -> Result<(Vec<(String, String)>, 
     if !out.status.success() {
         out = show(false)?;
     }
-    if !out.status.success() {
-        bail!(
-            "cargo llvm-cov show-env failed: {}",
-            String::from_utf8_lossy(&out.stderr)
-        );
-    }
+    let shown = succeeded("cargo llvm-cov show-env", out)?;
     let mut env = vec![];
-    for line in String::from_utf8_lossy(&out.stdout).lines() {
+    for line in String::from_utf8_lossy(&shown).lines() {
         let Some(rest) = line.strip_prefix("export ") else {
             continue;
         };
@@ -240,6 +235,14 @@ fn unquote(v: &str) -> String {
         }
     }
     out
+}
+
+/// What the program `what` printed, or its stderr as the error if it failed.
+fn succeeded(what: &str, out: Output) -> Result<Vec<u8>> {
+    if !out.status.success() {
+        bail!("{what}: {}", String::from_utf8_lossy(&out.stderr));
+    }
+    Ok(out.stdout)
 }
 
 /// Where coverage of tree `tree` is cached.
@@ -357,18 +360,7 @@ pub fn collect(
             ..Default::default()
         },
     )?;
-    // A process that dropped LLVM_PROFILE_FILE (started with a cleared
-    // environment) wrote `default_*.profraw` where it ran: no test can be
-    // told from it. It is moved out of the target's tree and counted, so
-    // the loss is said, not silent.
-    let unattributed = sweep_profiles(&ws.root, began, &cache.join("unattributed"))?;
-    if unattributed > 0 {
-        note(&format!(
-            "coverage: {unattributed} profile(s) written by processes that dropped LLVM_PROFILE_FILE; their lines count for no test"
-        ));
-    }
-    let prior = unattributed_of(&cache);
-    write_json(&cache.join("unattributed.json"), &(prior + unattributed))?;
+    set_aside_unattributed(&ws.root, began, &cache, note)?;
     let status: HashMap<TestId, String> = out
         .tests
         .iter()
@@ -450,17 +442,12 @@ fn export_one(
         return Ok((Lines::new(), Lines::new()));
     }
     let merged = dir.join("merged.profdata");
-    let st = Command::new(profdata)
+    let merge = Command::new(profdata)
         .args(["merge", "-sparse", "-o"])
         .arg(&merged)
         .args(&raws)
         .output()?;
-    if !st.status.success() {
-        bail!(
-            "llvm-profdata merge: {}",
-            String::from_utf8_lossy(&st.stderr)
-        );
-    }
+    succeeded("llvm-profdata merge", merge)?;
     let mut cmd = Command::new(llvm_cov);
     cmd.args(["export", "-format=lcov", "-skip-functions"])
         .arg(format!("-instr-profile={}", merged.display()))
@@ -469,15 +456,8 @@ fn export_one(
     for b in bins {
         cmd.arg("-object").arg(b);
     }
-    let out = cmd.output()?;
-    if !out.status.success() {
-        bail!("llvm-cov export: {}", String::from_utf8_lossy(&out.stderr));
-    }
-    Ok(parse_lcov(
-        &String::from_utf8_lossy(&out.stdout),
-        ws,
-        test_code,
-    ))
+    let lcov = succeeded("llvm-cov export", cmd.output()?)?;
+    Ok(parse_lcov(&String::from_utf8_lossy(&lcov), ws, test_code))
 }
 
 /// Which lines of the workspace are test code.
@@ -740,15 +720,14 @@ impl LineMap {
                 "--no-color",
                 "-U0",
                 "-M",
+                "--relative",
                 base,
                 "--",
             ])
             .current_dir(root)
             .output()?;
-        if !out.status.success() {
-            bail!("git diff {base}: {}", String::from_utf8_lossy(&out.stderr));
-        }
-        Ok(LineMap::parse(&String::from_utf8_lossy(&out.stdout)))
+        let diff = succeeded(&format!("git diff {base}"), out)?;
+        Ok(LineMap::parse(&String::from_utf8_lossy(&diff)))
     }
 
     pub fn parse(diff: &str) -> LineMap {
@@ -825,30 +804,26 @@ impl LineMap {
 }
 
 /// A clean copy of `commit`'s tree, from `git archive` (the target repo is
-/// not written to: no worktree, no checkout).
-fn base_tree(store: &Store, root: &Path, commit: &str) -> Result<PathBuf> {
+/// not written to: no worktree, no checkout). From `top`, the repository's
+/// root: in a directory below it, `git archive` copies that directory alone.
+fn base_tree(store: &Store, top: &Path, commit: &str) -> Result<PathBuf> {
     let dir = store.dir.join("src").join(commit);
     if dir.join(".testopt-complete").exists() {
         return Ok(dir);
     }
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir)?;
-    let archive = Command::new("git")
+    let out = Command::new("git")
         .args(["archive", "--format=tar", commit])
-        .current_dir(root)
+        .current_dir(top)
         .output()?;
-    if !archive.status.success() {
-        bail!(
-            "git archive {commit}: {}",
-            String::from_utf8_lossy(&archive.stderr)
-        );
-    }
+    let archive = succeeded(&format!("git archive {commit}"), out)?;
     let mut tar = Command::new("tar")
         .args(["-x", "-f", "-", "-C"])
         .arg(&dir)
         .stdin(std::process::Stdio::piped())
         .spawn()?;
-    std::io::Write::write_all(tar.stdin.as_mut().unwrap(), &archive.stdout)?;
+    std::io::Write::write_all(tar.stdin.as_mut().unwrap(), &archive)?;
     drop(tar.stdin.take());
     if !tar.wait()?.success() {
         bail!("extracting {commit}");
@@ -908,21 +883,15 @@ pub fn check(ws: &Workspace, store: &Store, o: &CheckOpts, note: &dyn Fn(&str)) 
         bail!("{} is not a commit here", o.base);
     }
     let commit = String::from_utf8_lossy(&rev.stdout).trim().to_string();
-    let base_dir = base_tree(store, &ws.root, &commit)?;
-    // The base copy sits in the store; its paths say where the workspace
-    // root is within it.
-    let rel_root = {
-        let top = Command::new("git")
-            .args(["rev-parse", "--show-toplevel"])
-            .current_dir(&ws.root)
-            .output()?;
-        let top = PathBuf::from(String::from_utf8_lossy(&top.stdout).trim());
-        ws.root
-            .strip_prefix(&top)
-            .map(Path::to_path_buf)
-            .unwrap_or_default()
-    };
-    let base_ws = Workspace::find(&base_dir.join(&rel_root))?;
+    let top = Command::new("git")
+        .args(["rev-parse", "--show-toplevel"])
+        .current_dir(&ws.root)
+        .output()?;
+    let top = PathBuf::from(String::from_utf8_lossy(&top.stdout).trim());
+    let base_dir = base_tree(store, &top, &commit)?;
+    // The workspace is where it is in the repository, in the copy too.
+    let rel_root = ws.root.strip_prefix(&top).unwrap_or(Path::new(""));
+    let base_ws = Workspace::find(&base_dir.join(rel_root))?;
     // The base builds into target dirs of its own: cargo names a workspace
     // crate's artifacts the same whatever its path, so a shared dir would
     // find one tree's build fresh for the other.
@@ -943,29 +912,12 @@ pub fn check(ws: &Workspace, store: &Store, o: &CheckOpts, note: &dyn Fn(&str)) 
     let base_u = union(&base_cov);
     let head_u = union(&head_cov);
     let map = LineMap::from_git(&ws.root, &commit)?;
-    let prefix = |f: &str| -> String {
-        if rel_root.as_os_str().is_empty() {
-            f.to_string()
-        } else {
-            format!("{}/{f}", rel_root.display())
-        }
-    };
-    let unprefix = |f: &str| -> String {
-        if rel_root.as_os_str().is_empty() {
-            f.to_string()
-        } else {
-            f.strip_prefix(&format!("{}/", rel_root.display()))
-                .unwrap_or(f)
-                .to_string()
-        }
-    };
     let mut lost = Lines::new();
     let mut gone = 0usize;
     for (f, ls) in &base_u {
         for &l in ls {
-            match map.map(&prefix(f), l) {
+            match map.map(f, l) {
                 Some((hf, hl)) => {
-                    let hf = unprefix(&hf);
                     if !head_u.get(&hf).is_some_and(|s| s.contains(&hl)) {
                         lost.entry(hf).or_default().insert(hl);
                     }
@@ -981,8 +933,7 @@ pub fn check(ws: &Workspace, store: &Store, o: &CheckOpts, note: &dyn Fn(&str)) 
     let mut lost_arms = Lines::new();
     for (f, units) in &base_arms {
         for &u in units {
-            if let Some((hf, hl)) = map.map(&prefix(f), arm_line(u)) {
-                let hf = unprefix(&hf);
+            if let Some((hf, hl)) = map.map(f, arm_line(u)) {
                 let moved = (hl << 8) | (u & 0xff);
                 if !head_arms.get(&hf).is_some_and(|s| s.contains(&moved)) {
                     lost_arms.entry(hf).or_default().insert(moved);
@@ -994,20 +945,19 @@ pub fn check(ws: &Workspace, store: &Store, o: &CheckOpts, note: &dyn Fn(&str)) 
     let mut lost_detail = vec![];
     for (f, ls) in &base_u {
         for &l in ls {
-            if let Some((hf, hl)) = map.map(&prefix(f), l)
-                && lost.get(&unprefix(&hf)).is_some_and(|s| s.contains(&hl))
+            if let Some((hf, hl)) = map.map(f, l)
+                && lost.get(&hf).is_some_and(|s| s.contains(&hl))
             {
                 let by: Vec<String> = base_cov
                     .values()
                     .filter(|c| c.lines.get(f).is_some_and(|s| s.contains(&l)))
                     .map(|c| c.test.to_string())
                     .collect();
-                if lost_detail.len() < 30 {
-                    lost_detail.push(json!({"at": format!("{}:{hl}", unprefix(&hf)), "base_at": format!("{f}:{l}"), "covered_at_base_by": by}));
-                }
+                lost_detail.push(json!({"at": format!("{hf}:{hl}"), "base_at": format!("{f}:{l}"), "covered_at_base_by": by}));
             }
         }
     }
+    lost_detail.truncate(30);
 
     // Touched tests: gone, new, or with a different body.
     let base_tests: BTreeSet<TestId> = base_cov.keys().cloned().collect();
@@ -1109,6 +1059,28 @@ pub fn check(ws: &Workspace, store: &Store, o: &CheckOpts, note: &dyn Fn(&str)) 
         },
         "seconds": round(started.elapsed().as_secs_f64()),
     }))
+}
+
+/// A process that dropped LLVM_PROFILE_FILE (started with a cleared
+/// environment) wrote `default_*.profraw` where it ran: no test can be told
+/// from it. Those under `root` since `since` are moved to `cache` and added
+/// to its count (`unattributed_of`), so the loss is said, not silent.
+fn set_aside_unattributed(
+    root: &Path,
+    since: std::time::SystemTime,
+    cache: &Path,
+    note: &dyn Fn(&str),
+) -> Result<()> {
+    let found = sweep_profiles(root, since, &cache.join("unattributed"))?;
+    if found > 0 {
+        note(&format!(
+            "coverage: {found} profile(s) written by processes that dropped LLVM_PROFILE_FILE; their lines count for no test"
+        ));
+    }
+    write_json(
+        &cache.join("unattributed.json"),
+        &(unattributed_of(cache) + found),
+    )
 }
 
 /// Moves every `.profraw` under `root` (but `target`) written since `since`
@@ -1290,6 +1262,71 @@ mod tests {
             json!({"test": "pkg works", "change": "added", "base": null,
                    "head": null, "delta_s": null})
         );
+    }
+
+    #[test]
+    fn profiles_no_test_can_be_told_from_are_said_and_counted_over_runs() {
+        let dir = tempfile::tempdir().unwrap();
+        let (root, cache) = (dir.path().join("ws"), dir.path().join("cache"));
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::create_dir_all(&cache).unwrap();
+        let since = std::time::SystemTime::UNIX_EPOCH;
+        let said = std::cell::RefCell::new(vec![]);
+        let run = |profiles: &[&str]| {
+            for p in profiles {
+                std::fs::write(root.join(p), "").unwrap();
+            }
+            let note = |m: &str| said.borrow_mut().push(m.to_string());
+            set_aside_unattributed(&root, since, &cache, &note).unwrap();
+            (said.take(), unattributed_of(&cache))
+        };
+        let (notes, total) = run(&["default_1.profraw", "default_2.profraw"]);
+        assert_eq!(notes.len(), 1, "{notes:?}");
+        assert!(notes[0].contains("2 profile(s)"), "{notes:?}");
+        assert_eq!(total, 2);
+        assert_eq!(run(&[]), (vec![], 2), "nothing new: nothing said");
+        assert_eq!(run(&["default_3.profraw"]).1, 3);
+    }
+
+    #[test]
+    fn only_profiles_written_since_outside_target_are_moved_out() {
+        let dir = tempfile::tempdir().unwrap();
+        let (root, dest) = (dir.path().join("ws"), dir.path().join("dest"));
+        let since = std::time::SystemTime::now();
+        let hour = std::time::Duration::from_secs(3600);
+        let write = |rel: &str, at: std::time::SystemTime| {
+            let p = root.join(rel);
+            std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+            let f = std::fs::File::create(&p).unwrap();
+            f.set_modified(at).unwrap();
+        };
+        write("crates/a/default_1.profraw", since + hour);
+        write("crates/a/notes.txt", since + hour);
+        write("default_old.profraw", since - hour);
+        write("target/default_2.profraw", since + hour);
+        assert_eq!(sweep_profiles(&root, since, &dest).unwrap(), 1);
+        assert!(dest.join("default_1.profraw").exists(), "moved");
+        assert!(!root.join("crates/a/default_1.profraw").exists());
+        for kept in [
+            "crates/a/notes.txt",
+            "default_old.profraw",
+            "target/default_2.profraw",
+        ] {
+            assert!(root.join(kept).exists(), "{kept} is not testopt's to move");
+        }
+    }
+
+    #[test]
+    fn a_failed_program_s_stderr_is_the_error_not_an_empty_answer() {
+        use std::os::unix::process::ExitStatusExt;
+        let out = |code: i32| Output {
+            status: std::process::ExitStatus::from_raw(code << 8),
+            stdout: b"tree".to_vec(),
+            stderr: b"fatal: bad object".to_vec(),
+        };
+        assert_eq!(succeeded("git archive abc", out(0)).unwrap(), b"tree");
+        let e = succeeded("git archive abc", out(128)).unwrap_err();
+        assert_eq!(e.to_string(), "git archive abc: fatal: bad object");
     }
 
     #[test]

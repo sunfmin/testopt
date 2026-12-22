@@ -107,9 +107,17 @@ pub fn latest(store: &Store) -> Option<PathBuf> {
     newest(store, |_| true).ok()?
 }
 
-/// The newest job without a result.
-pub fn unfinished(store: &Store) -> Option<PathBuf> {
-    newest(store, |d| !d.join("result.json").exists()).ok()?
+/// Every job without a result, oldest first.
+pub fn without_result(store: &Store) -> Vec<PathBuf> {
+    let mut dirs: Vec<PathBuf> = std::fs::read_dir(store.jobs_dir())
+        .into_iter()
+        .flatten()
+        .flatten()
+        .map(|e| e.path())
+        .filter(|d| state(d) != State::Finished)
+        .collect();
+    dirs.sort();
+    dirs
 }
 
 fn shell_quote(s: &str) -> String {
@@ -304,6 +312,46 @@ fn waiting_line(job_dir: &Path, last_say: &mut Instant, now: Instant) -> Option<
     progress(job_dir).as_ref().map(progress_line)
 }
 
+/// Where a job stands, read from its directory.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum State {
+    /// It wrote its result.
+    Finished,
+    /// Its window wrote this exit code, and it left no result.
+    Ended(String),
+    /// Its log changed in the last 2 minutes.
+    Running,
+    Silent,
+}
+
+impl std::fmt::Display for State {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        match self {
+            State::Finished => f.write_str("finished"),
+            State::Ended(code) => write!(f, "ended without a result (exit {code})"),
+            State::Running => f.write_str("running"),
+            State::Silent => f.write_str("silent for 2+ minutes (killed?)"),
+        }
+    }
+}
+
+pub fn state(job_dir: &Path) -> State {
+    if job_dir.join("result.json").exists() {
+        return State::Finished;
+    }
+    if let Ok(code) = std::fs::read_to_string(job_dir.join("exit")) {
+        return State::Ended(code.trim().to_string());
+    }
+    let log_age = std::fs::metadata(job_dir.join("log"))
+        .and_then(|m| m.modified())
+        .ok()
+        .and_then(|m| m.elapsed().ok());
+    match log_age {
+        Some(age) if age.as_secs() < 120 => State::Running,
+        _ => State::Silent,
+    }
+}
+
 /// A job may have a log before nextest reports progress.
 pub fn progress(job_dir: &Path) -> Option<Progress> {
     serde_json::from_slice(&std::fs::read(job_dir.join("progress.json")).ok()?).ok()
@@ -376,7 +424,7 @@ mod tests {
         old.finish(&Ok(serde_json::json!({"pass": true})))?;
 
         assert_eq!(latest(&store), Some(newest.dir));
-        assert_eq!(unfinished(&store), Some(ended.dir));
+        assert_eq!(without_result(&store).pop(), Some(ended.dir));
         assert_eq!(
             check_result(&store, "latest")?,
             (check.dir, serde_json::json!({"pass": false}))
@@ -466,6 +514,26 @@ mod tests {
             ])),
             a(&["why", "t"])
         );
+    }
+
+    #[test]
+    fn a_job_is_silent_from_two_minutes_without_a_log_line() {
+        let dir = tempfile::tempdir().unwrap();
+        assert_eq!(state(dir.path()), State::Silent, "no log");
+        let log = std::fs::File::create(dir.path().join("log")).unwrap();
+        let aged = |s: u64| {
+            let at = std::time::SystemTime::now() - Duration::from_secs(s);
+            log.set_modified(at).unwrap();
+            state(dir.path())
+        };
+        // Well short of the bound: the clock runs on between the two reads.
+        assert_eq!(aged(90), State::Running);
+        assert_eq!(aged(120), State::Silent);
+        // How it ended outranks its log's age, a result outranks both.
+        std::fs::write(dir.path().join("exit"), "3\n").unwrap();
+        assert_eq!(aged(0), State::Ended("3".into()));
+        std::fs::write(dir.path().join("result.json"), "{}").unwrap();
+        assert_eq!(state(dir.path()), State::Finished);
     }
 
     #[test]
