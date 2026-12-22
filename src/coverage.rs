@@ -1290,6 +1290,34 @@ mod tests {
     }
 
     #[test]
+    fn only_profiles_written_since_outside_target_are_moved_out() {
+        let dir = tempfile::tempdir().unwrap();
+        let (root, dest) = (dir.path().join("ws"), dir.path().join("dest"));
+        let since = std::time::SystemTime::now();
+        let hour = std::time::Duration::from_secs(3600);
+        let write = |rel: &str, at: std::time::SystemTime| {
+            let p = root.join(rel);
+            std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+            let f = std::fs::File::create(&p).unwrap();
+            f.set_modified(at).unwrap();
+        };
+        write("crates/a/default_1.profraw", since + hour);
+        write("crates/a/notes.txt", since + hour);
+        write("default_old.profraw", since - hour);
+        write("target/default_2.profraw", since + hour);
+        assert_eq!(sweep_profiles(&root, since, &dest).unwrap(), 1);
+        assert!(dest.join("default_1.profraw").exists(), "moved");
+        assert!(!root.join("crates/a/default_1.profraw").exists());
+        for kept in [
+            "crates/a/notes.txt",
+            "default_old.profraw",
+            "target/default_2.profraw",
+        ] {
+            assert!(root.join(kept).exists(), "{kept} is not testopt's to move");
+        }
+    }
+
+    #[test]
     fn a_failed_program_s_stderr_is_the_error_not_an_empty_answer() {
         use std::os::unix::process::ExitStatusExt;
         let out = |code: i32| Output {
