@@ -321,4 +321,47 @@ mod tests {
         let r = json!({"base": "ab", "pass": true, "coverage": {"lost_lines": 0, "lost": []}});
         assert_eq!(verdict("j", &r), "check j vs ab: pass (0 lost lines)");
     }
+
+    #[test]
+    fn from_times_needs_two_timings_of_the_test_itself() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let ws = Workspace {
+            root: dir.path().into(),
+            target_dir: dir.path().join("target"),
+            id: "w".into(),
+            packages: vec![],
+        };
+        let store = Store {
+            dir: dir.path().into(),
+        };
+        for test in ["b mine", "b other"] {
+            store.append(
+                "times.jsonl",
+                &json!({
+                    "at": "", "test": test, "commit": null, "dirty": false, "host": "h",
+                    "cores": 1, "runs": [1.0], "loads": [0.0], "median_s": 1.0, "min_s": 1.0,
+                    "max_s": 1.0, "spread_s": 0.0, "max_load_per_core": 0.0, "threshold": 1.0,
+                    "reliable": true
+                }),
+            )?;
+        }
+        let args = LedgerAdd {
+            test: Some("b mine".into()),
+            kind: Some("poll".into()),
+            status: "kept".into(),
+            change: String::new(),
+            before: None,
+            after: None,
+            threads: Some(1),
+            reason: Some("faster".into()),
+            from_check: None,
+            from_times: true,
+        };
+        assert_eq!(
+            add(&ws, &store, args).unwrap_err().to_string(),
+            "`testopt time` has 1 record(s) of b mine; --from-times needs two (before, then after)"
+        );
+        assert!(store.read::<Entry>("ledger.jsonl")?.is_empty());
+        Ok(())
+    }
 }

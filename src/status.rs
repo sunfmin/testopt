@@ -59,7 +59,7 @@ pub fn status(ws: &Workspace, store: &Store) -> Value {
     }
     let run_ok = latest.is_some_and(|r| r.commit == head && r.tests.len() > 1);
     if !run_ok {
-        next.extend(record_steps(&ws.root, &env));
+        next.extend(record_steps(ws, &env));
     } else if survey.is_empty() {
         next.push("testopt --tmux survey --top 20".into());
     }
@@ -127,40 +127,21 @@ fn unfinished_jobs(store: &Store) -> Vec<Value> {
         .collect()
 }
 
-/// The steps to a run of the tree at `root`: its gate's environment, where
+/// The steps to a run of the workspace's tree: its gate's environment, where
 /// it has a gate and none is kept yet, then a run for each profile.
-fn record_steps(root: &std::path::Path, env: &BTreeMap<String, String>) -> Vec<String> {
+fn record_steps(ws: &Workspace, env: &BTreeMap<String, String>) -> Vec<String> {
     let mut steps = vec![];
-    if env.is_empty() && root.join("gate.sh").exists() {
+    if env.is_empty() && ws.root.join("gate.sh").exists() {
         steps.push(
             "record the gate's environment first: testopt env set NAME=value … (see ./gate.sh)"
                 .into(),
         );
     }
     steps.push("testopt --tmux record".into());
-    for p in nextest_profiles(root) {
+    for p in crate::nextest::own_profiles(ws) {
         steps.push(format!("testopt --tmux record --profile {p}"));
     }
     steps
-}
-
-/// The profiles the workspace's `.config/nextest.toml` names, but `default`.
-fn nextest_profiles(root: &std::path::Path) -> Vec<String> {
-    let Ok(text) = std::fs::read_to_string(root.join(".config/nextest.toml")) else {
-        return vec![];
-    };
-    let Ok(doc) = text.parse::<toml::Table>() else {
-        return vec![];
-    };
-    doc.get("profile")
-        .and_then(|p| p.as_table())
-        .map(|t| {
-            t.keys()
-                .filter(|k| *k != "default" && !k.starts_with("default-"))
-                .cloned()
-                .collect()
-        })
-        .unwrap_or_default()
 }
 
 #[cfg(test)]
@@ -170,16 +151,33 @@ mod tests {
     #[test]
     fn a_gate_s_environment_is_recorded_before_the_first_run_until_it_is_kept() {
         let dir = tempfile::tempdir().unwrap();
+        let ws = Workspace {
+            root: dir.path().into(),
+            target_dir: dir.path().join("target"),
+            id: "w".into(),
+            packages: vec![],
+        };
         let record = "testopt --tmux record";
         let none = BTreeMap::new();
         let kept = BTreeMap::from([("NAME".to_string(), "value".to_string())]);
-        assert_eq!(record_steps(dir.path(), &none), [record], "no gate");
+        assert_eq!(record_steps(&ws, &none), [record], "no gate");
         std::fs::write(dir.path().join("gate.sh"), "").unwrap();
-        assert_eq!(record_steps(dir.path(), &kept), [record], "kept");
-        let steps = record_steps(dir.path(), &none);
+        assert_eq!(record_steps(&ws, &kept), [record], "kept");
+        let steps = record_steps(&ws, &none);
         assert_eq!(steps.len(), 2, "{steps:?}");
         assert!(steps[0].contains("testopt env set NAME=value"), "{steps:?}");
         assert_eq!(steps[1], record);
+        std::fs::create_dir(dir.path().join(".config")).unwrap();
+        std::fs::write(
+            dir.path().join(".config/nextest.toml"),
+            "[profile.default]\n[profile.default-miri]\n[profile.slow]\n",
+        )
+        .unwrap();
+        assert_eq!(
+            record_steps(&ws, &kept),
+            [record, "testopt --tmux record --profile slow"],
+            "a run for each profile of its own"
+        );
     }
 
     #[test]

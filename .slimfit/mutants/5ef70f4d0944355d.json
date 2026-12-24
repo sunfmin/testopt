@@ -1,0 +1,34 @@
+{
+  "tree": "0ebb36b5f7df117b5115c640c10cf46aeeaca4a4+d1fba762150c532c",
+  "picker": "grok:01a2aa26-fa06-7f02-a3ac-f6486497a58f:grok-4.7-build",
+  "author": "claude-code:1a453f01-6515-5058-8ae0-d14150193ccc:opus",
+  "picks": {
+    "rust": [
+      {
+        "name": "src/nextest.rs:218:24: replace && with || in Progress::eta_s",
+        "why": "The dash test's only progress is done=2 of total=5, so both sides of the guard are true and || still yields the asserted ~12s.",
+        "outcome": "killed",
+        "first_outcome": "killed"
+      },
+      {
+        "name": "src/nextest.rs:218:20: replace > with >= in Progress::eta_s",
+        "why": "That sample sits strictly above 0, so >= takes the same branch and still formats ~12s left.",
+        "outcome": "killed",
+        "first_outcome": "killed"
+      },
+      {
+        "name": "src/nextest.rs:218:37: replace < with <= in Progress::eta_s",
+        "why": "done=2 is strictly below the upper bound that lets the eta show, so <= stays true and the ~12s text holds.",
+        "outcome": "killed",
+        "first_outcome": "killed"
+      }
+    ]
+  },
+  "removed_tests": {
+    "rust": [
+      "src/dash.rs:175: a_result_hides_the_eta_even_with_partial_progress",
+      "src/dash.rs:203: a_job_that_ended_without_a_result_is_not_shown_running"
+    ]
+  },
+  "added_lines": 37
+}

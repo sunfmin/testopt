@@ -105,12 +105,31 @@ pub fn threads(ws: &Workspace, profile: &str, explicit: Option<usize>) -> usize 
     parsed.unwrap_or(cores)
 }
 
+/// The workspace's `.config/nextest.toml`; none where it is missing or not TOML.
+fn config(ws: &Workspace) -> Option<toml::Table> {
+    std::fs::read_to_string(ws.root.join(".config/nextest.toml"))
+        .ok()?
+        .parse()
+        .ok()
+}
+
+/// The profiles the workspace defines of its own: all but nextest's `default`
+/// and the `default-` names it reserves.
+pub fn own_profiles(ws: &Workspace) -> Vec<String> {
+    config(ws)
+        .as_ref()
+        .and_then(|c| c.get("profile")?.as_table())
+        .into_iter()
+        .flat_map(|t| t.keys())
+        .filter(|k| *k != "default" && !k.starts_with("default-"))
+        .cloned()
+        .collect()
+}
+
 /// A setting of `profile` in the repo's `.config/nextest.toml`, following
 /// `inherits` and then `default`, as nextest does.
 fn profile_setting(ws: &Workspace, profile: &str, path: &[&str]) -> Option<toml::Value> {
-    let config: toml::Table = std::fs::read_to_string(ws.root.join(".config/nextest.toml"))
-        .ok()
-        .and_then(|t| t.parse().ok())?;
+    let config = config(ws)?;
     let profiles = config.get("profile")?.as_table()?;
     let mut name = profile.to_string();
     for _ in 0..8 {
@@ -156,9 +175,7 @@ fn parse_threads(v: &str, cores: usize) -> Option<usize> {
 /// Where nextest keeps its output for this workspace: its `[store] dir`,
 /// default `target/nextest` under the workspace root.
 fn nextest_store(ws: &Workspace) -> PathBuf {
-    let config: Option<toml::Table> = std::fs::read_to_string(ws.root.join(".config/nextest.toml"))
-        .ok()
-        .and_then(|t| t.parse().ok());
+    let config = config(ws);
     let dir = config
         .as_ref()
         .and_then(|c| c.get("store"))
@@ -318,8 +335,22 @@ pub fn start(ws: &Workspace, spec: &Spec) -> Result<Running> {
     for (k, v) in &spec.env {
         cmd.env(k, v);
     }
+    let mut log = match &spec.log {
+        Some(p) => Some(
+            std::fs::OpenOptions::new()
+                .create(true)
+                .append(true)
+                .open(p)?,
+        ),
+        None => None,
+    };
+    // stdout (the tests' own, under --no-capture) goes straight to the log;
+    // stderr carries the progress, and is copied there as it is read.
     cmd.stdin(Stdio::null())
-        .stdout(Stdio::piped())
+        .stdout(match &log {
+            Some(l) => l.try_clone()?.into(),
+            None => Stdio::null(),
+        })
         .stderr(Stdio::piped());
     let mut child = cmd
         .spawn()
@@ -327,25 +358,6 @@ pub fn start(ws: &Workspace, spec: &Spec) -> Result<Running> {
     let started = Instant::now();
 
     let progress = Arc::new(Mutex::new(Progress::default()));
-    let log = match &spec.log {
-        Some(p) => Some(Arc::new(Mutex::new(
-            std::fs::OpenOptions::new()
-                .create(true)
-                .append(true)
-                .open(p)?,
-        ))),
-        None => None,
-    };
-    // stdout is copied to the log as it comes; stderr carries the progress.
-    let stdout = child.stdout.take().unwrap();
-    let out_log = log.clone();
-    std::thread::spawn(move || {
-        for line in BufReader::new(stdout).lines().map_while(Result::ok) {
-            if let Some(l) = &out_log {
-                let _ = writeln!(l.lock().unwrap(), "{line}");
-            }
-        }
-    });
     let stderr = child.stderr.take().unwrap();
     let prog = progress.clone();
     let progress_path = spec.progress.clone();
@@ -354,8 +366,8 @@ pub fn start(ws: &Workspace, spec: &Spec) -> Result<Running> {
         let mut summary = None;
         let mut last_write = Instant::now();
         for line in BufReader::new(stderr).lines().map_while(Result::ok) {
-            if let Some(l) = &log {
-                let _ = writeln!(l.lock().unwrap(), "{line}");
+            if let Some(l) = &mut log {
+                let _ = l.write_all(format!("{line}\n").as_bytes());
             }
             let plain = strip_ansi(&line);
             let t = plain.trim();
@@ -642,6 +654,14 @@ mod tests {
         assert_eq!(
             filter_from_file(&f).unwrap(),
             "(binary_id(=afk::cli) & test(=a::b)) | (binary_id(=core) & test(=x y))"
+        );
+        std::fs::write(&f, "afk::cli a::b\nlonely\n").unwrap();
+        assert_eq!(
+            filter_from_file(&f).unwrap_err().to_string(),
+            format!(
+                "{}: line `lonely` is not `<binary-id> <test name>`",
+                f.display()
+            )
         );
     }
 }
