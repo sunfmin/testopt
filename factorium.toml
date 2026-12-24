@@ -16,8 +16,8 @@ regenerated = [".docfit/baseline.json", ".slimfit/baseline.json"]
 # runs the release workflow (.github/workflows/release.yml) as a tag pushed by
 # hand does: both macOS binaries, the release, the formula to the tap. It waits
 # for that run, runs again one GitHub gave no runner, and checks the tap has
-# the version; red, it takes the tag back (`packaging/release.sh`). Its own
-# limit, 2400s, is within `limit`.
+# the version; red, it takes the tag back, and exits 75 where only a runner was
+# lacking (`packaging/release.sh`). Its own limit, 2400s, is within `limit`.
 [cut]
 steps = ["packaging/release.sh prepare $FACTORIUM_VERSION"]
 wait = "packaging/release.sh push $FACTORIUM_VERSION"
