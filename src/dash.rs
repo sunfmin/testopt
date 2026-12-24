@@ -172,7 +172,7 @@ mod tests {
     use crate::nextest::Progress;
 
     #[test]
-    fn a_result_hides_the_eta_even_with_partial_progress() -> Result<()> {
+    fn a_job_shows_its_time_left_only_until_it_ends() -> Result<()> {
         let dir = tempfile::tempdir()?;
         let store = Store {
             dir: dir.path().into(),
@@ -187,39 +187,28 @@ mod tests {
                 ..Default::default()
             },
         )?;
-        let running = frame(dir.path(), &store);
+        let f = frame(dir.path(), &store);
         assert!(
-            running.contains("2/5 tests, 0 failed, 8s  ~12s left"),
-            "{running}"
+            f.contains("2/5 tests, 0 failed, 8s  ~12s left"),
+            "going on: {f}"
         );
-        job.finish(&Ok(serde_json::Value::Null))?;
-        let finished = frame(dir.path(), &store);
-        assert!(finished.contains("job partial: finished"), "{finished}");
-        assert!(finished.contains("2/5 tests, 0 failed, 8s\n"), "{finished}");
-        Ok(())
-    }
-
-    #[test]
-    fn a_job_that_ended_without_a_result_is_not_shown_running() -> Result<()> {
-        let dir = tempfile::tempdir()?;
-        let store = Store {
-            dir: dir.path().into(),
-        };
-        let job = crate::jobs::Job::open(&store, "dead")?;
-        let progress = Progress {
-            done: 2,
-            total: 5,
-            elapsed_s: 8.0,
-            ..Default::default()
-        };
-        crate::store::write_json(&job.progress_path(), &progress)?;
         std::fs::write(job.dir.join("exit"), "101\n")?;
         let f = frame(dir.path(), &store);
         assert!(
-            f.contains("job dead: ended without a result (exit 101)\n"),
-            "{f}"
+            f.contains("job partial: ended without a result (exit 101)\n"),
+            "ended without a result: {f}"
         );
-        assert!(f.contains("2/5 tests, 0 failed, 8s\n"), "no time left: {f}");
+        assert!(
+            f.contains("2/5 tests, 0 failed, 8s\n"),
+            "no time left once ended: {f}"
+        );
+        job.finish(&Ok(serde_json::Value::Null))?;
+        let f = frame(dir.path(), &store);
+        assert!(f.contains("job partial: finished\n"), "finished: {f}");
+        assert!(
+            f.contains("2/5 tests, 0 failed, 8s\n"),
+            "no time left once finished: {f}"
+        );
         Ok(())
     }
 
