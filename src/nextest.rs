@@ -318,8 +318,22 @@ pub fn start(ws: &Workspace, spec: &Spec) -> Result<Running> {
     for (k, v) in &spec.env {
         cmd.env(k, v);
     }
+    let mut log = match &spec.log {
+        Some(p) => Some(
+            std::fs::OpenOptions::new()
+                .create(true)
+                .append(true)
+                .open(p)?,
+        ),
+        None => None,
+    };
+    // stdout (the tests' own, under --no-capture) goes straight to the log;
+    // stderr carries the progress, and is copied there as it is read.
     cmd.stdin(Stdio::null())
-        .stdout(Stdio::piped())
+        .stdout(match &log {
+            Some(l) => l.try_clone()?.into(),
+            None => Stdio::null(),
+        })
         .stderr(Stdio::piped());
     let mut child = cmd
         .spawn()
@@ -327,25 +341,6 @@ pub fn start(ws: &Workspace, spec: &Spec) -> Result<Running> {
     let started = Instant::now();
 
     let progress = Arc::new(Mutex::new(Progress::default()));
-    let log = match &spec.log {
-        Some(p) => Some(Arc::new(Mutex::new(
-            std::fs::OpenOptions::new()
-                .create(true)
-                .append(true)
-                .open(p)?,
-        ))),
-        None => None,
-    };
-    // stdout is copied to the log as it comes; stderr carries the progress.
-    let stdout = child.stdout.take().unwrap();
-    let out_log = log.clone();
-    std::thread::spawn(move || {
-        for line in BufReader::new(stdout).lines().map_while(Result::ok) {
-            if let Some(l) = &out_log {
-                let _ = writeln!(l.lock().unwrap(), "{line}");
-            }
-        }
-    });
     let stderr = child.stderr.take().unwrap();
     let prog = progress.clone();
     let progress_path = spec.progress.clone();
@@ -354,8 +349,8 @@ pub fn start(ws: &Workspace, spec: &Spec) -> Result<Running> {
         let mut summary = None;
         let mut last_write = Instant::now();
         for line in BufReader::new(stderr).lines().map_while(Result::ok) {
-            if let Some(l) = &log {
-                let _ = writeln!(l.lock().unwrap(), "{line}");
+            if let Some(l) = &mut log {
+                let _ = l.write_all(format!("{line}\n").as_bytes());
             }
             let plain = strip_ansi(&line);
             let t = plain.trim();
