@@ -181,6 +181,14 @@
       "commits_90d": 5,
       "commits_total": 5,
       "reason": "Already deep: record and rank are two commands over one type, Run, each hiding nextest's run, the host and its load, and where each test's source lies (Locator caches each binary's module index); callers get JSON or a Run. Its churn is in what a run records, not in the interface"
+    },
+    {
+      "suite": "rust",
+      "file": "src/dash.rs",
+      "prod_lines": 160,
+      "commits_90d": 8,
+      "commits_total": 8,
+      "reason": "Already deep: one call, run(root, store, once, interval), hides the whole frame (the newest job's state, progress and time left or log tail, the latest run's top 10, the ledger's totals), each read from its own module (jobs, record, ledger); its churn is what the frame shows, not the interface. Splitting the frame per section would only add private pass-throughs"
     }
   ],
   "kept_spans": [
