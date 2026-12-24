@@ -643,5 +643,13 @@ mod tests {
             filter_from_file(&f).unwrap(),
             "(binary_id(=afk::cli) & test(=a::b)) | (binary_id(=core) & test(=x y))"
         );
+        std::fs::write(&f, "afk::cli a::b\nlonely\n").unwrap();
+        assert_eq!(
+            filter_from_file(&f).unwrap_err().to_string(),
+            format!(
+                "{}: line `lonely` is not `<binary-id> <test name>`",
+                f.display()
+            )
+        );
     }
 }
