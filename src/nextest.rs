@@ -105,12 +105,31 @@ pub fn threads(ws: &Workspace, profile: &str, explicit: Option<usize>) -> usize 
     parsed.unwrap_or(cores)
 }
 
+/// The workspace's `.config/nextest.toml`; none where it is missing or not TOML.
+fn config(ws: &Workspace) -> Option<toml::Table> {
+    std::fs::read_to_string(ws.root.join(".config/nextest.toml"))
+        .ok()?
+        .parse()
+        .ok()
+}
+
+/// The profiles the workspace defines of its own: all but nextest's `default`
+/// and the `default-` names it reserves.
+pub fn own_profiles(ws: &Workspace) -> Vec<String> {
+    config(ws)
+        .as_ref()
+        .and_then(|c| c.get("profile")?.as_table())
+        .into_iter()
+        .flat_map(|t| t.keys())
+        .filter(|k| *k != "default" && !k.starts_with("default-"))
+        .cloned()
+        .collect()
+}
+
 /// A setting of `profile` in the repo's `.config/nextest.toml`, following
 /// `inherits` and then `default`, as nextest does.
 fn profile_setting(ws: &Workspace, profile: &str, path: &[&str]) -> Option<toml::Value> {
-    let config: toml::Table = std::fs::read_to_string(ws.root.join(".config/nextest.toml"))
-        .ok()
-        .and_then(|t| t.parse().ok())?;
+    let config = config(ws)?;
     let profiles = config.get("profile")?.as_table()?;
     let mut name = profile.to_string();
     for _ in 0..8 {
@@ -156,9 +175,7 @@ fn parse_threads(v: &str, cores: usize) -> Option<usize> {
 /// Where nextest keeps its output for this workspace: its `[store] dir`,
 /// default `target/nextest` under the workspace root.
 fn nextest_store(ws: &Workspace) -> PathBuf {
-    let config: Option<toml::Table> = std::fs::read_to_string(ws.root.join(".config/nextest.toml"))
-        .ok()
-        .and_then(|t| t.parse().ok());
+    let config = config(ws);
     let dir = config
         .as_ref()
         .and_then(|c| c.get("store"))
