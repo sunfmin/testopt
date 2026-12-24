@@ -34,6 +34,10 @@
 # is published already: then the tag stays, and it says so. On TERM (factorium
 # ends the wait, KILL 2s later) a run going on is left with its tag.
 #
+# A push exits 75 (EX_TEMPFAIL), and factorium tries the cut again later, only
+# when the limit passed on a run without a runner, lost or still queued, and
+# the push took back its tag and that run. Any other failure exits 1.
+#
 # The formula's desc is Cargo.toml's description, its one home. A release
 # refuses one that is empty, over 80 characters (Homebrew's cap), starts with
 # the tool's name, says "binary" or "parses a command", or ends with a period.
@@ -56,6 +60,8 @@ TAP=sunfmin/homebrew-tap
 ARCHES="arm64 x86_64"
 DIST=${DIST:-dist}
 TARGET_DIR=${CARGO_TARGET_DIR:-target}
+# EX_TEMPFAIL: nothing is wrong here, GitHub had no runner to give.
+NO_ROOM=75
 
 version() {
     cargo pkgid -p "$NAME" | sed 's/.*[#@]//'
@@ -224,6 +230,12 @@ never_started() {
     [ -n "$1" ] && ! echo "$1" | grep -qv ' 0 0$'
 }
 
+# gave_up <jobs>: ends a push whose limit passed on a run with these jobs.
+gave_up() {
+    never_started "$1" && exit "$NO_ROOM"
+    exit 1
+}
+
 in_time() {
     [ $(($(date +%s) - started)) -lt "$limit" ]
 }
@@ -237,24 +249,33 @@ released() {
 }
 
 # end_push, on push's exit: a red one cancels a run still going and takes back
-# the tag it pushed, unless the version is published.
+# the tag it pushed, unless the version is published. Where that is not all
+# done, the cut cannot simply be tried again: NO_ROOM becomes 1.
 end_push() {
     status=$?
     trap '' TERM
-    [ "$status" -ne 0 ] && [ "$pushed" = yes ] || return 0
-    if released; then
+    [ "$status" -ne 0 ] || return 0
+    undone=yes
+    if [ "$pushed" != yes ]; then
+        undone=
+    elif released; then
         echo "release: $NAME $tag is published (its release or the tap's formula): the cut keeps the tag $tag" >&2
-        return
-    fi
-    if [ -n "$run" ] && [ -z "$ended" ]; then
-        gh run cancel "$run" -R "$REPO" >/dev/null ||
-            echo "release: could not cancel run $run: gh run cancel $run -R $REPO" >&2
-    fi
-    if git push --quiet origin ":refs/tags/$tag"; then
-        echo "release: took back the tag $tag from origin, so the version is cut again" >&2
+        undone=
     else
-        echo "release: could not take back origin's $tag: git push origin :refs/tags/$tag" >&2
+        if [ -n "$run" ] && [ -z "$ended" ]; then
+            gh run cancel "$run" -R "$REPO" >/dev/null || {
+                echo "release: could not cancel run $run: gh run cancel $run -R $REPO" >&2
+                undone=
+            }
+        fi
+        if git push --quiet origin ":refs/tags/$tag"; then
+            echo "release: took back the tag $tag from origin, so the version is cut again" >&2
+        else
+            echo "release: could not take back origin's $tag: git push origin :refs/tags/$tag" >&2
+            undone=
+        fi
     fi
+    if [ "$status" -eq "$NO_ROOM" ] && [ -z "$undone" ]; then exit 1; fi
 }
 
 # stopped, on TERM: 2s are too short to cancel a run, so one that goes on, or
@@ -332,11 +353,14 @@ push() {
             ended=red
             echo "release: the release run $run of $tag ended '$state'$lost: gh run view $run -R $REPO --log-failed" >&2
             gh run view "$run" -R "$REPO" --log-failed >&2 || true
+            [ "$state" = "completed failure" ] && gave_up "$ran"
             exit 1
             ;;
         esac
         in_time || {
             echo "release: the release run $run of $tag is still '$state' after ${limit}s$lost: gh run view $run -R $REPO" >&2
+            # With no state read, the run may have ended, cancelled by someone.
+            [ -n "$state" ] && gave_up "$(run_jobs)"
             exit 1
         }
         sleep "${RELEASE_POLL:-15}"
@@ -507,7 +531,7 @@ prepare | push | cut)
     esac
     ;;
 *)
-    sed -n '2,49p' "$0" >&2
+    sed -n '2,53p' "$0" >&2
     exit 2
     ;;
 esac

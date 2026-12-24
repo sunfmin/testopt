@@ -22,10 +22,12 @@ esac
 FAKE
 # gh, as GitHub answers for this repository and the tap. The tag's release run
 # (id $T/id) shows only once origin has the tag; its attempts are the lines of
-# $T/attempts (lost: never given a runner; failure: its build failed; success;
-# running), the current one the line numbered $T/n, which `run rerun` moves
-# on. $T/released makes the release v<version> published; the tap's formula is
-# $T/tap.rb. Every call is logged to $T/calls; with $T/down every call fails.
+# $T/attempts (lost: never given a runner; queued: not given one yet; unseen:
+# queued, and `run view` fails; cancelled: by a person, while queued; failure:
+# its build failed; success; running), the current one the line numbered $T/n,
+# which `run rerun` moves on, and the clock $T/clock by 900s, GitHub's time to
+# give up on a runner. $T/released makes the release v<version> published; the
+# tap's formula is $T/tap.rb. Every call is logged to $T/calls; with $T/down every call fails.
 cat >"$t/bin/gh" <<'FAKE'
 #!/bin/sh
 echo "gh $*" >>"$T/calls"
@@ -42,19 +44,36 @@ case "$1 $2" in
     *) case "$(attempt)" in
         lost | failure) echo "completed failure" ;;
         success) echo "completed success" ;;
+        cancelled) echo "completed cancelled" ;;
+        queued) echo "queued " ;;
+        unseen) exit 1 ;;
         *) echo "in_progress " ;;
         esac ;;
     esac
     ;;
-"run rerun") echo $(($(cat "$T/n") + 1)) >"$T/n" ;;
+"run rerun")
+    echo $(($(cat "$T/n") + 1)) >"$T/n"
+    echo $(($(cat "$T/clock") + 900)) >"$T/clock"
+    ;;
 "run cancel") ;;
 "release view") [ -e "$T/released" ] && echo false || exit 1 ;;
-"api "*/jobs) [ "$(attempt)" = lost ] && echo "901 0 0" || echo "901 7 4" ;;
+"api "*/jobs)
+    case "$(attempt)" in
+    lost | queued | unseen | cancelled) echo "901 0 0" ;;
+    *) echo "901 7 4" ;;
+    esac
+    ;;
 "api "*/annotations) [ "$(attempt)" = lost ] && echo "release: failure: The job was not acquired by Runner of type hosted" ;;
 "api "*) base64 <"$T/tap.rb" ;;
 esac
 FAKE
-chmod +x "$t/bin/cargo" "$t/bin/gh"
+# date, for release.sh's `date +%s`: a wait's limit passes with no waiting.
+cat >"$t/bin/date" <<'FAKE'
+#!/bin/sh
+cat "$T/clock"
+FAKE
+echo 1000 >"$t/clock"
+chmod +x "$t/bin/cargo" "$t/bin/gh" "$t/bin/date"
 PATH="$t/bin:$PATH"
 T=$t
 export PATH T
@@ -97,6 +116,12 @@ tagged() { git -C "$t/origin.git" rev-parse -q --verify "refs/tags/$1" >/dev/nul
 # run <id> <attempt>...: the release run the next tag starts.
 run() { echo "$1" >"$t/id"; shift; printf '%s\n' "$@" >"$t/attempts"; echo 1 >"$t/n"; rm -f "$t/released" "$t/calls"; }
 cut() { packaging/release.sh cut "$1" >"$t/out" 2>&1; }
+# cut_exits <status> <tag>: 75 asks factorium for the cut again, later.
+cut_exits() {
+    code=0
+    cut "$2" || code=$?
+    [ "$code" = "$1" ] || fail "the cut of $2 exits $code, not $1: $(cat "$t/out")"
+}
 
 touch "$t/down"
 packaging/release.sh prepare v1.2.2 >"$t/out" 2>&1 || fail "prepare needs GitHub: $(cat "$t/out")"
@@ -123,24 +148,49 @@ tagged v1.2.4 || fail "a green cut's tag is gone"
 
 # A run whose build failed is not run again: the cut is red, its tag gone.
 run 9 failure
-if cut v1.2.5; then fail "a cut whose release run failed is green"; fi
+cut_exits 1 v1.2.5
 grep -q "run 9 of v1.2.5 ended 'completed failure'" "$t/out" || fail "a failed run's cut does not say so: $(cat "$t/out")"
 grep -q "the run's log" "$t/out" || fail "a failed run's cut does not print its log"
 ! grep -q "run rerun" "$t/calls" || fail "a run whose build failed was run again"
 ! tagged v1.2.5 || fail "a failed cut left its tag on origin"
 grep -q "took back the tag v1.2.5" "$t/out" || fail "a failed cut does not say it took its tag back: $(cat "$t/out")"
 
-# Lost past the wait's limit: red, its tag gone.
-run 10 lost success
-if (RELEASE_WAIT_LIMIT=0 cut v1.2.6); then fail "a cut lost past its limit is green"; fi
+# Every run lost until the limit: GitHub had no room (75), the tag gone.
+run 10 lost lost lost lost success
+cut_exits 75 v1.2.6
+[ "$(grep -c "run rerun 10" "$t/calls")" = 3 ] || fail "lost runs were not run again until the limit: $(cat "$t/calls")"
 grep -q "GitHub gave no runner to run 10" "$t/out" || fail "a cut lost past its limit does not say so: $(cat "$t/out")"
 ! tagged v1.2.6 || fail "a cut lost past its limit left its tag"
 
-# A run that goes on past the limit is cancelled, and its tag taken back.
-run 11 running
-if (RELEASE_WAIT_LIMIT=0 cut v1.2.7); then fail "a cut whose run never ends is green"; fi
-grep -qx "gh run cancel 11 -R sunfmin/testopt" "$t/calls" || fail "a run past the limit was not cancelled: $(cat "$t/calls")"
-! tagged v1.2.7 || fail "a cut past its limit left its tag"
+# A run that goes on past the limit is cancelled, and its tag taken back: 75
+# only for one still without a runner, whatever runs were lost before it.
+for case in "1 running" "75 queued" "1 lost running" "75 lost queued" "1 unseen"; do
+    # shellcheck disable=SC2086
+    run 11 ${case#* }
+    (RELEASE_WAIT_LIMIT=$(($(wc -l <"$t/attempts") * 900 - 900)) cut_exits "${case%% *}" v1.2.7)
+    grep -qx "gh run cancel 11 -R sunfmin/testopt" "$t/calls" || fail "a run past the limit ($case) was not cancelled: $(cat "$t/calls")"
+    ! tagged v1.2.7 || fail "a cut past its limit ($case) left its tag"
+done
+
+# A run that failed once it had a runner, and one a person cancelled before
+# it had, are no lack of room, at the limit too.
+for ends in "lost failure" "cancelled" "lost cancelled"; do
+    # shellcheck disable=SC2086
+    run 14 $ends
+    (RELEASE_WAIT_LIMIT=900 cut_exits 1 v1.3.0)
+    ! tagged v1.3.0 || fail "a cut that ended '$ends' left its tag"
+done
+
+# Without its tag taken back, a cut cannot be tried again: not 75.
+run 15 queued
+printf '#!/bin/sh\n[ -n "${3##0000000*}" ]\n' >"$t/origin.git/hooks/update"
+chmod +x "$t/origin.git/hooks/update"
+(RELEASE_WAIT_LIMIT=0 cut_exits 1 v1.3.1)
+rm "$t/origin.git/hooks/update"
+grep -q "could not take back origin's v1.3.1" "$t/out" || fail "a cut that left its tag does not say so: $(cat "$t/out")"
+run 16 queued
+(RELEASE_WAIT_LIMIT=0 cut_exits 1 v1.3.1)
+tagged v1.3.1 || fail "a cut took back a tag it did not push"
 
 # Green, and the tap is not the version: red. Its release is published, so
 # the tag stays, and the cut says so.
