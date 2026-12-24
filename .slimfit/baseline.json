@@ -101,6 +101,12 @@
       "seconds": 2.419,
       "suite_seconds": 40.466,
       "reason": "its time is two real testopt covers runs on the fixture: one coverage build (it checks the build layout left in target/testopt-cov) and the tests run under llvm-cov, the second comparing against the first's cached profiles; which lines another test covers is only seen in real profiles"
+    },
+    {
+      "suite": "rust",
+      "test": "testopt::bin/testopt::jobs::tests::a_job_is_silent_from_two_minutes_without_a_log_line",
+      "hash": "af020b5711a6e4cf",
+      "reason": "asserts state()'s two-minute bound from both sides (a log 90 s old runs, one 120 s old is silent) and that a result outranks an exit code; the status test sets no log's age and leaves a finished job out of its list, so it can hold neither, and folding aged logs into it would hide which of the bound and the listing failed"
     }
   ],
   "kept_files": [
