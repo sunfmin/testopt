@@ -1,6 +1,6 @@
 [package]
 name = "testopt"
-version = "0.1.0"
+version = "0.1.9"
 edition = "2024"
 description = "Finds where a nextest suite's time goes and checks a faster one keeps coverage"
 license = "MIT"
