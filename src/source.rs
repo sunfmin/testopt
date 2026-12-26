@@ -979,6 +979,27 @@ mod tests {
     }
 
     #[test]
+    fn a_path_through_a_use_resolves_to_what_the_file_can_see() {
+        let (_d, idx) = index(&[
+            ("main.rs", "mod unseen;\nmod kit;\nmod cases;\n"),
+            ("unseen.rs", "struct U;\nimpl U { fn make() {} }\n"),
+            (
+                "kit.rs",
+                "pub struct World;\nimpl World { pub fn make() {} }\npub fn go() {}\npub mod deep { pub fn go() {} }\n",
+            ),
+            (
+                "cases.rs",
+                "use crate::kit::{World, deep};\n#[test]\nfn t() {\n    World::make();\n    deep::go();\n    absent::go();\n}\n",
+            ),
+        ]);
+        // `World::make` is the impl's this file uses, not unseen.rs's, read
+        // first; `deep::go` the module's the path ends in, not kit's own;
+        // `absent::go`, a module not loaded, is none of them.
+        let (_, calls) = scan_of(&idx, "cases::t");
+        assert_eq!(calls, vec!["kit::make", "kit::deep::go"]);
+    }
+
+    #[test]
     fn scan_distinguishes_crate_super_and_self_when_helpers_share_a_name() {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path();
