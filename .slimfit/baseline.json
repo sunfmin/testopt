@@ -144,14 +144,6 @@
     },
     {
       "suite": "rust",
-      "file": "src/nextest.rs",
-      "prod_lines": 488,
-      "commits_90d": 5,
-      "commits_total": 5,
-      "reason": "deep already: the tool config file, the profile it inherits, JUnit and progress parsing and thread resolution sit behind start/run/list/threads and the TestId, TestTime, Spec and Progress they speak; no caller builds a nextest command line; its churn is new behaviour behind those"
-    },
-    {
-      "suite": "rust",
       "file": "src/procs.rs",
       "prod_lines": 411,
       "commits_90d": 5,
@@ -189,6 +181,14 @@
       "commits_90d": 8,
       "commits_total": 8,
       "reason": "Already deep: one call, run(root, store, once, interval), hides the whole frame (the newest job's state, progress and time left or log tail, the latest run's top 10, the ledger's totals), each read from its own module (jobs, record, ledger); its churn is what the frame shows, not the interface. Splitting the frame per section would only add private pass-throughs"
+    },
+    {
+      "suite": "rust",
+      "file": "src/nextest.rs",
+      "prod_lines": 512,
+      "commits_90d": 11,
+      "commits_total": 11,
+      "reason": "deep already: the tool config file, the profile it inherits, JUnit, listing and progress parsing, thread resolution and the filter syntax sit behind start/run/list/threads/own_profiles/filter_of and the TestId, Spec, Outcome and Progress they speak; the filter of many tests and a run's answer for one test, once spelled by its callers, are now its own; no caller builds a nextest command line or reads its config"
     }
   ],
   "kept_spans": [
