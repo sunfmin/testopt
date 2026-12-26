@@ -1146,6 +1146,17 @@ fn t() {
     }
 
     #[test]
+    fn a_sleep_s_seconds_are_read_in_its_unit_and_only_from_a_duration() {
+        let (_d, idx) = index(&[(
+            "t.rs",
+            "#[test]\nfn t() {\n    sleep(Duration::from_micros(500000));\n    sleep(Duration::from_nanos(250000000));\n    sleep(backoff(3));\n}\n",
+        )]);
+        let (waits, _) = scan_of(&idx, "t");
+        let seconds: Vec<_> = waits.iter().map(|w| w.seconds).collect();
+        assert_eq!(seconds, [Some(0.5), Some(0.25), None]);
+    }
+
+    #[test]
     fn test_code_ranges() {
         let dir = tempfile::tempdir().unwrap();
         let p = dir.path().join("lib.rs");
