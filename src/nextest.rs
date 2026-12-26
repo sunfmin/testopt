@@ -659,6 +659,30 @@ mod tests {
     }
 
     #[test]
+    fn a_run_answers_for_a_test_by_its_binary_and_its_name() {
+        let id = |b: &str, n: &str| TestId {
+            binary_id: b.into(),
+            name: n.into(),
+        };
+        let xml = r#"<testsuites><testsuite name="s">
+            <testcase name="other" classname="a::b" time="1"/>
+            <testcase name="t" classname="a::c" time="2"/>
+            <testcase name="t" classname="a::b" time="3"/>
+        </testsuite></testsuites>"#;
+        let out = Outcome {
+            tests: parse_junit(xml).unwrap(),
+            success: true,
+            wall_s: 6.0,
+            summary: None,
+        };
+        assert_eq!(out.test(&id("a::b", "t")).unwrap().seconds, 3.0);
+        assert_eq!(
+            out.test(&id("a::c", "other")).unwrap_err().to_string(),
+            "nextest ran no test a::c other"
+        );
+    }
+
+    #[test]
     fn filter_file_matches_gate_sh() {
         let dir = tempfile::tempdir().unwrap();
         let f = dir.path().join("slow");
@@ -667,6 +691,8 @@ mod tests {
             filter_from_file(&f).unwrap(),
             "(binary_id(=afk::cli) & test(=a::b)) | (binary_id(=core) & test(=x y))"
         );
+        std::fs::write(&f, "# none yet\n").unwrap();
+        assert_eq!(filter_from_file(&f).unwrap(), "none()");
         std::fs::write(&f, "afk::cli a::b\nlonely\n").unwrap();
         assert_eq!(
             filter_from_file(&f).unwrap_err().to_string(),
