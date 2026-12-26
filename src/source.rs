@@ -1162,9 +1162,10 @@ fn t() {
         let p = dir.path().join("lib.rs");
         std::fs::write(
             &p,
-            "pub fn a() {}\n#[cfg(test)]\nmod tests {\n    #[test]\n    fn t() {}\n}\n",
+            "pub fn a() {}\n#[cfg(test)]\nmod tests {\n    #[test]\n    fn t() {}\n}\nmod plain {\n    fn b() {}\n    #[test]\n    fn u() {}\n}\n",
         )
         .unwrap();
-        assert_eq!(test_code_lines(&p), vec![(2, 6)]);
+        // A module that is not all test code gives its tests' lines alone.
+        assert_eq!(test_code_lines(&p), vec![(2, 6), (9, 10)]);
     }
 }
