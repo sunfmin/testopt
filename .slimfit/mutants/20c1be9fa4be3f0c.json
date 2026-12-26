@@ -1,0 +1,34 @@
+{
+  "tree": "822013c7defec5f62872a6e45f3122bf46b00c8f+d1fba762150c532c",
+  "picker": "codex:01a2b47e-0958-7161-82a3-723534ff3725:default",
+  "author": "claude-code:c777d69a-e438-5e4c-beab-763f18f1b00e:opus",
+  "picks": {
+    "rust": [
+      {
+        "name": "src/nextest.rs:260:41: replace && with || in Outcome::test",
+        "why": "Single-test runs can hide a lookup that accepts a different test in the same binary or a namesake in another binary.",
+        "outcome": "killed",
+        "first_outcome": "killed"
+      },
+      {
+        "name": "src/nextest.rs:33:5: replace filter_of -> String with String::new()",
+        "why": "Checks whether callers enforce explicit selection of the requested tests, including none() for an empty selection.",
+        "outcome": "killed",
+        "first_outcome": "killed"
+      },
+      {
+        "name": "src/coverage.rs:285:5: replace collect -> Result<HashMap<TestId, Covered>> with Ok(HashMap::new())",
+        "why": "Coverage callers may tolerate missing entries without noticing that the newly shared filter path collected nothing.",
+        "outcome": "killed",
+        "first_outcome": "killed"
+      },
+      {
+        "name": "src/probe.rs:95:5: replace why -> Result<Value> with Ok(Default::default())",
+        "why": "Probe tests may check successful completion without requiring the selected test's timing in the returned report.",
+        "outcome": "killed",
+        "first_outcome": "killed"
+      }
+    ]
+  },
+  "added_lines": 29
+}

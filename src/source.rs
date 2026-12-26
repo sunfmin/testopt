@@ -979,6 +979,27 @@ mod tests {
     }
 
     #[test]
+    fn a_path_through_a_use_resolves_to_what_the_file_can_see() {
+        let (_d, idx) = index(&[
+            ("main.rs", "mod unseen;\nmod kit;\nmod cases;\n"),
+            ("unseen.rs", "struct U;\nimpl U { fn make() {} }\n"),
+            (
+                "kit.rs",
+                "pub struct World;\nimpl World { pub fn make() {} }\npub fn go() {}\npub mod deep { pub fn go() {} }\n",
+            ),
+            (
+                "cases.rs",
+                "use crate::kit::{World, deep};\n#[test]\nfn t() {\n    World::make();\n    deep::go();\n    absent::go();\n}\n",
+            ),
+        ]);
+        // `World::make` is the impl's this file uses, not unseen.rs's, read
+        // first; `deep::go` the module's the path ends in, not kit's own;
+        // `absent::go`, a module not loaded, is none of them.
+        let (_, calls) = scan_of(&idx, "cases::t");
+        assert_eq!(calls, vec!["kit::make", "kit::deep::go"]);
+    }
+
+    #[test]
     fn scan_distinguishes_crate_super_and_self_when_helpers_share_a_name() {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path();
@@ -1125,14 +1146,26 @@ fn t() {
     }
 
     #[test]
+    fn a_sleep_s_seconds_are_read_in_its_unit_and_only_from_a_duration() {
+        let (_d, idx) = index(&[(
+            "t.rs",
+            "#[test]\nfn t() {\n    sleep(Duration::from_micros(500000));\n    sleep(Duration::from_nanos(250000000));\n    sleep(backoff(3));\n}\n",
+        )]);
+        let (waits, _) = scan_of(&idx, "t");
+        let seconds: Vec<_> = waits.iter().map(|w| w.seconds).collect();
+        assert_eq!(seconds, [Some(0.5), Some(0.25), None]);
+    }
+
+    #[test]
     fn test_code_ranges() {
         let dir = tempfile::tempdir().unwrap();
         let p = dir.path().join("lib.rs");
         std::fs::write(
             &p,
-            "pub fn a() {}\n#[cfg(test)]\nmod tests {\n    #[test]\n    fn t() {}\n}\n",
+            "pub fn a() {}\n#[cfg(test)]\nmod tests {\n    #[test]\n    fn t() {}\n}\nmod plain {\n    fn b() {}\n    #[test]\n    fn u() {}\n}\n",
         )
         .unwrap();
-        assert_eq!(test_code_lines(&p), vec![(2, 6)]);
+        // A module that is not all test code gives its tests' lines alone.
+        assert_eq!(test_code_lines(&p), vec![(2, 6), (9, 10)]);
     }
 }
