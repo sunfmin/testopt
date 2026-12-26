@@ -28,6 +28,19 @@ impl TestId {
     }
 }
 
+/// The filter that selects each of `ids`, and nothing else.
+pub fn filter_of<'a>(ids: impl IntoIterator<Item = &'a TestId>) -> String {
+    let parts: Vec<String> = ids
+        .into_iter()
+        .map(|id| format!("({})", id.filter()))
+        .collect();
+    if parts.is_empty() {
+        "none()".into()
+    } else {
+        parts.join(" | ")
+    }
+}
+
 impl fmt::Display for TestId {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(f, "{} {}", self.binary_id, self.name)
@@ -58,11 +71,11 @@ impl TestTime {
 
 /// One nextest filter from a file of `<binary-id> <test name>` lines, as
 /// afkconvoy's gate.sh builds its slow gate's: `#` comments and blank lines
-/// skipped; each line becomes `(binary_id(=B) & test(=N))`, or-ed.
+/// skipped.
 pub fn filter_from_file(path: &Path) -> Result<String> {
     let text =
         std::fs::read_to_string(path).with_context(|| format!("reading {}", path.display()))?;
-    let mut parts = vec![];
+    let mut ids = vec![];
     for line in text.lines() {
         let t = line.trim();
         if t.is_empty() || t.starts_with('#') {
@@ -74,13 +87,12 @@ pub fn filter_from_file(path: &Path) -> Result<String> {
                 path.display()
             );
         };
-        parts.push(format!("(binary_id(={binary}) & test(={}))", name.trim()));
+        ids.push(TestId {
+            binary_id: binary.into(),
+            name: name.trim().into(),
+        });
     }
-    Ok(if parts.is_empty() {
-        "none()".into()
-    } else {
-        parts.join(" | ")
-    })
+    Ok(filter_of(&ids))
 }
 
 /// The tests nextest runs at once under `profile`: an explicit count, else
@@ -238,6 +250,16 @@ pub struct Outcome {
     pub wall_s: f64,
     /// nextest's own `Summary [...]` line.
     pub summary: Option<String>,
+}
+
+impl Outcome {
+    /// What the run says of test `id`; refused where nextest ran no such test.
+    pub fn test(&self, id: &TestId) -> Result<&TestTime> {
+        self.tests
+            .iter()
+            .find(|t| t.name == id.name && t.binary_id == id.binary_id)
+            .with_context(|| format!("nextest ran no test {id}"))
+    }
 }
 
 impl Running {
@@ -455,11 +477,6 @@ fn status_line(line: &str) -> Option<(&str, usize, usize)> {
     Some((word, done.trim().parse().ok()?, total.trim().parse().ok()?))
 }
 
-enum Kind {
-    Start,
-    Other,
-}
-
 pub fn parse_junit(xml: &str) -> Result<Vec<TestTime>> {
     use quick_xml::events::Event;
     let mut reader = quick_xml::Reader::from_str(xml);
@@ -467,14 +484,9 @@ pub fn parse_junit(xml: &str) -> Result<Vec<TestTime>> {
     let mut in_case = false;
     loop {
         let event = reader.read_event()?;
-        let event_kind = if matches!(event, Event::Start(_)) {
-            Kind::Start
-        } else {
-            Kind::Other
-        };
+        let has_children = matches!(event, Event::Start(_));
         match event {
             Event::Start(ref e) | Event::Empty(ref e) if e.name().as_ref() == b"testcase" => {
-                let has_children = matches!(event_kind, Kind::Start);
                 let mut name = String::new();
                 let mut class = String::new();
                 let mut time = 0.0;

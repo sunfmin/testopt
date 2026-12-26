@@ -102,13 +102,7 @@ pub fn why(
     let (seen, census) = sampler.finish();
     let samples = census.samples;
     let load_end = Load::now();
-    let Some(t) = out
-        .tests
-        .iter()
-        .find(|t| t.name == id.name && t.binary_id == id.binary_id)
-    else {
-        bail!("nextest ran no test {id}");
-    };
+    let t = out.test(&id)?;
     let wall = t.seconds;
 
     // The test's own process: the one nextest started with `--exact <name>`.
@@ -267,13 +261,7 @@ fn one_run(side: &Side, profile: &str, id: &TestId) -> Result<Shot> {
     let out = running.wait()?;
     let (seen, _) = sampler.finish();
     let after = Load::now().load1;
-    let Some(t) = out
-        .tests
-        .iter()
-        .find(|t| t.name == id.name && t.binary_id == id.binary_id)
-    else {
-        bail!("nextest ran no test {id}");
-    };
+    let t = out.test(id)?;
     if t.status == "fail" {
         bail!("{id} failed");
     }

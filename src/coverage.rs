@@ -344,11 +344,7 @@ pub fn collect(
         format!("{} __cov-runner", exe.display()),
     ));
     run_env.push(("TESTOPT_COV_RAW".into(), raw.display().to_string()));
-    let filter = missing
-        .iter()
-        .map(|l| format!("({})", l.id.filter()))
-        .collect::<Vec<_>>()
-        .join(" | ");
+    let filter = nextest::filter_of(missing.iter().map(|l| &l.id));
     let began = std::time::SystemTime::now();
     let out = nextest::run(
         ws,
