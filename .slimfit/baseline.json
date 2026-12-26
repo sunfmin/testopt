@@ -189,6 +189,14 @@
       "commits_90d": 11,
       "commits_total": 11,
       "reason": "deep already: the tool config file, the profile it inherits, JUnit, listing and progress parsing, thread resolution and the filter syntax sit behind start/run/list/threads/own_profiles/filter_of and the TestId, Spec, Outcome and Progress they speak; the filter of many tests and a run's answer for one test, once spelled by its callers, are now its own; no caller builds a nextest command line or reads its config"
+    },
+    {
+      "suite": "rust",
+      "file": "src/status.rs",
+      "prod_lines": 130,
+      "commits_90d": 10,
+      "commits_total": 10,
+      "reason": "Already deep: one call, status(ws, store), hides the whole answer (the latest run and whether it is of this commit, unfinished jobs, survey, ledger, environment, tools, and the next command), each read from its own module; its churn moved facts out to their homes (job state and listing to jobs, profiles to nextest) or added tests, not to the interface. Splitting it per section would only add private pass-throughs"
     }
   ],
   "kept_spans": [
